@@ -10,7 +10,7 @@ Three family submodules, each with its own thesis for why its skills belong toge
 
 **`working-method`** (9 skills) - habits applied while the work is happening, not after it: `research-first`, `running-spikes`, `pushback`, `effective-refactor`, `writing-tests` (what makes a test a good one, and how a suite stays affordable), `fast-tests`, `using-a-debugger`, `fixing-desktop-ui-bugs` (reproduce and measure a GUI bug on an attended desktop without touching its keyboard), `filing-issues`.
 
-**`orchestration`** (6 skills) - what changes when work outgrows one agent, one machine, or one budget: `agent-remote`, `external-harness-routing`, `fleet-orchestration`, `review-in-parallel-pipelines`, `project-lock`, `cost-estimator`.
+**`orchestration`** (8 skills) - what changes when work outgrows one agent, one machine, or one budget: `agent-remote`, `remote-handoff`, `external-harness-routing`, `fleet-orchestration`, `review-in-parallel-pipelines`, `project-lock`, `cost-estimator`, `using-pr-crew` (sharing a pull request with the autonomous pr-crew engine).
 
 Each skill directory's `SKILL.md` frontmatter carries the one-line trigger description, which is the authoritative catalog.
 
