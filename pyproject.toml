@@ -8,6 +8,23 @@
 # defensive measure so a manual `ruff check .` from the repo root does not walk
 # into submodule trees. Keep the submodule list in sync with .gitmodules.
 
+[project]
+name = "skills-dev-umbrella"
+version = "0.0.0"
+description = "Umbrella-owned tooling for the skills-dev repository (not published)."
+requires-python = ">=3.12"
+dependencies = []
+
+[dependency-groups]
+# CI installs these with `uv sync --locked` (uv.lock); fleet runners are offline
+# for uv, so changing this group needs `local-ci cache fill --verify`.
+dev = [
+    "skills-ref==0.1.1",
+    "pytest==8.3.4",
+    "pytest-cov==6.2.1",
+    "pyyaml==6.0.3",
+]
+
 [tool.ruff]
 exclude = [
     # Generated eval runs and workspace fixtures - not authored code.

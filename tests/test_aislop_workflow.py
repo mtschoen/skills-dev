@@ -1,6 +1,7 @@
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -80,10 +81,12 @@ def test_install_and_gate_contract():
     assert "https://github.com/mtschoen/aislop.git" in body
     assert 'git clone "$repository" "$RUNNER_TEMP/aislop"' in body
     assert 'git -C "$RUNNER_TEMP/aislop" checkout "$AISLOP_FORK_COMMIT"' in body
+    assert "npx" not in body
     assert (
-        'npx -y pnpm@10.28.0 --dir "$RUNNER_TEMP/aislop" install --frozen-lockfile'
-        in body
-    )
+        'pnpm --dir "$RUNNER_TEMP/aislop" --store-dir "$PNPM_STORE_DIR" '
+        "install --prefer-offline --frozen-lockfile"
+    ) in body
+    assert "node -p 'require(process.argv[1]).packageManager'" in body
     for obsolete in ("npm install", "npm pack", "aislop-*.tgz"):
         assert obsolete not in body
     gate = steps[-1]
@@ -94,62 +97,38 @@ def test_install_and_gate_contract():
     assert configuration["ci"]["failBelow"] == 100
 
 
-@pytest.mark.parametrize(
-    ("job_name", "pip_step_identifier"),
-    [
-        ("aislop", "Install pinned ruff"),
-        ("validate-skills", "pip install skills-ref"),
-        ("coverage", "pip install skills-ref"),
-        ("ruff", "Install pinned ruff"),
-    ],
-    ids=[
-        "pr69-aislop-baked-python",
-        "pr69-validate-skills-baked-python",
-        "pr69-coverage-baked-python",
-        "pr69-ruff-baked-python",
-    ],
-)
-def test_baked_python_environment_contract(job_name, pip_step_identifier):
+@pytest.mark.parametrize("job_name", ["validate-skills", "coverage"])
+def test_python_jobs_install_from_the_lock(job_name):
     workflow = yaml.safe_load((ROOT / ".github/workflows/lint.yml").read_text())
-    job = workflow["jobs"][job_name]
-    steps = job["steps"]
-
-    baked_step = next(step for step in steps if step.get("id") == "baked")
-    assert "python" in baked_step["run"]
-
-    setup_python = next(
-        step
-        for step in steps
-        if step.get("uses", "").startswith("actions/setup-python")
+    runs = [step.get("run", "") for step in workflow["jobs"][job_name]["steps"]]
+    assert "uv sync --locked" in runs
+    assert not any("pip install" in run for run in runs)
+    assert not any(
+        "setup-python" in step.get("uses", "")
+        for step in workflow["jobs"][job_name]["steps"]
     )
-    assert setup_python.get("if") == "steps.baked.outputs.python != 'true'"
-
-    preparation_step = next(
-        step
-        for step in steps
-        if step.get("name") == "Prepare baked Python virtual environment"
-    )
-    assert preparation_step.get("if") == "steps.baked.outputs.python == 'true'"
-    preparation_run = preparation_step.get("run", "")
-    assert "python -m venv" in preparation_run
-    assert "$GITHUB_PATH" in preparation_run
-
-    pip_step_index = next(
-        index
-        for index, step in enumerate(steps)
-        if pip_step_identifier in step.get("name", "")
-        or pip_step_identifier in step.get("run", "")
-    )
-    preparation_step_index = steps.index(preparation_step)
-    assert preparation_step_index < pip_step_index
 
 
 @pytest.mark.parametrize("job_name", ["ruff", "aislop"])
-def test_ruff_install_reads_the_pin_file(job_name):
+def test_ruff_is_the_baked_one_at_the_pin_file(job_name):
     workflow = yaml.safe_load((ROOT / ".github/workflows/lint.yml").read_text())
     steps = workflow["jobs"][job_name]["steps"]
-    install = next(
-        step for step in steps if "Install pinned ruff" in step.get("name", "")
+    require = next(step for step in steps if "baked ruff" in step.get("name", ""))
+    assert require["shell"] == "bash"
+    assert 'expected="ruff $(< ci/ruff-version)"' in require["run"]
+    assert not any("pip install" in step.get("run", "") for step in steps)
+
+
+def test_dev_group_carries_the_ci_test_tools():
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text())
+    assert sorted(pyproject["dependency-groups"]["dev"]) == [
+        "pytest-cov==6.2.1",
+        "pytest==8.3.4",
+        "pyyaml==6.0.3",
+        "skills-ref==0.1.1",
+    ]
+    workflow = yaml.safe_load((ROOT / ".github/workflows/lint.yml").read_text())
+    assert not any(
+        "apt-get" in step.get("run", "")
+        for step in workflow["jobs"]["shellcheck"]["steps"]
     )
-    assert install["shell"] == "bash"
-    assert install["run"] == 'pip install "ruff==$(cat ci/ruff-version)"'
