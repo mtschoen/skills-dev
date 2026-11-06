@@ -114,18 +114,20 @@ def run_pull_script(repo_root, *args):
 
 
 @pytest.fixture()
-def tmp_git_repo(tmp_path):
+def tmp_git_repo(tmp_path, monkeypatch):
     """Create a temporary git repo with scripts/push-all.sh and scripts/pull-all.sh.
 
     Unlike tmp_repo, this does NOT create a .git file at the root, making it
     suitable for tests that need to set up their own git structure
-    (e.g., submodule traversal tests).
+    (e.g., submodule traversal tests). Environment-supplied git config is
+    disabled so pushes cannot be redirected away from the temporary remotes.
 
     Returns a Path to the repo root with:
       - scripts/push-all.sh
       - scripts/pull-all.sh
 
     """
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")
     repo_root = tmp_path / "git-repo"
     repo_root.mkdir()
 

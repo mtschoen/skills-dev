@@ -9,10 +9,9 @@
 # author/machine-independent backstop.
 #
 # The following tools stay CI-only: shellcheck, markdownlint, validate-skills,
-# and aislop. Shellcheck is deliberately NOT run here: on Windows the .sh files are checked
-# out with CRLF, which shellcheck flags as SC1017 ("literal carriage return") --
-# a false positive that would block every commit. CI runs it on Linux (LF) where
-# it is meaningful. The repo policy already treats shellcheck as optional locally.
+# and aislop. Shellcheck is deliberately NOT run here: it is optional locally,
+# while CI installs it. Keeping the commit hook scoped to the ruff gates avoids
+# blocking clones that have not opted into the extra tools.
 #
 # core.hooksPath is per-clone local config (not committed). Enable once per clone:
 #   git config core.hooksPath hooks

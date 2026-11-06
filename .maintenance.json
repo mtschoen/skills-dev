@@ -1,0 +1,121 @@
+{
+  "version": 1,
+  "tasks": {
+    "project-maintenance": {
+      "runs": [
+        {
+          "timestamp": "2026-11-06T01:25:37Z",
+          "head": "b45ac08a7ad0d1c3441a59929ceb6720d1d2c4c1",
+          "automated": [
+            {
+              "kind": "maintenance_bootstrap",
+              "action": "Ran mechanical and hygiene checks with the manual fallback",
+              "detail": "The tracker registration does not include this isolated worktree; no external project registration was changed."
+            },
+            {
+              "kind": "hygiene_survey",
+              "action": "Inspected session and repository hygiene",
+              "detail": "No session temp files, stale memory, empty directory husks, merged side branches, or session-created worktrees required action."
+            },
+            {
+              "kind": "branch_triage",
+              "action": "Inspected live remote branches without fetching or deleting",
+              "detail": "Compared live heads, merge bases, branch diffs, patch equivalence, and open pull requests."
+            },
+            {
+              "kind": "dependency_restore",
+              "action": "Installed locked test dependencies",
+              "detail": "uv sync --locked"
+            },
+            {
+              "kind": "verification",
+              "action": "Ran the repository verification gates",
+              "detail": "328 tests passed; coverage held at 1162/1193 statements (97.40%); installer, skill validation, config drift, ruff, shellcheck, markdownlint, and aislop checks passed."
+            }
+          ],
+          "user_authorized": [
+            {
+              "kind": "clean_init_maintenance_json_ignored",
+              "action": "Made the maintenance breadcrumb trackable",
+              "detail": "Replaced the .maintenance.json ignore rule with an explicit negation and added the breadcrumb."
+            },
+            {
+              "kind": "clean_init_gitattributes_missing",
+              "action": "Pinned batch-file checkout line endings",
+              "detail": "Added *.bat text eol=crlf and documented the convention in AGENTS.md."
+            },
+            {
+              "kind": "test_line_endings",
+              "action": "Preserved the aislop pin's byte contract on Windows",
+              "detail": "Pinned .aislop/fork-commit to LF checkout and verified its exact-byte test."
+            },
+            {
+              "kind": "test_environment_remote_override",
+              "action": "Kept temporary Git fixture pushes local",
+              "detail": "Disabled environment-supplied git config in tmp_git_repo so remote.origin.pushurl cannot redirect test pushes to a live forge."
+            },
+            {
+              "kind": "test_environment_windows_launcher",
+              "action": "Restored the pre-commit negative test on Windows",
+              "detail": "Appended only the real Bash, Git, and tr runtime directories after the fake tool directory in the child PATH."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Refreshed the verification snapshot",
+              "detail": "Replaced the stale TEST-REPORT.md with current test, coverage, lint, and command evidence."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Corrected stale line-ending documentation",
+              "detail": "Updated AGENTS.md and the pre-commit hook comment to describe LF shell scripts, CRLF batch files, and the LF aislop pin."
+            }
+          ],
+          "rejected": [
+            {
+              "kind": "clean_init_scripts_missing",
+              "action": "Did not scaffold post-clean init scripts",
+              "detail": "init.ps1, init.bat, and init.sh are absent.",
+              "reason": "A three-script recovery system and its documentation are separate permanent scope requiring an owner decision."
+            },
+            {
+              "kind": "clean_init_aislop_docs_missing",
+              "action": "Did not generate .claude/AISLOP.md",
+              "detail": "The aislop configuration exists without generated Claude documentation.",
+              "reason": "This repository explicitly forbids aislop hook install, which would generate that file and rewrite agent instructions."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Left completion-suite membership wording unchanged",
+              "detail": "AGENTS.md names seven core skills while the family also contains idle-wrap and machine-maintenance.",
+              "reason": "Whether those later additions belong to the declared installation suite is a preference choice, not a safe mechanical edit."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept chore/post-clean-init-standard",
+              "detail": "Two unmerged commits change three family pointers; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept feat/using-pr-crew-skill",
+              "detail": "Two unmerged commits change the root README and orchestration pointer; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept refactor/skills-cli-first",
+              "detail": "One unmerged commit changes AGENTS.md, README.md, and two family pointers; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept repin/64",
+              "detail": "Two unmerged commits change the completion-discipline pointer; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

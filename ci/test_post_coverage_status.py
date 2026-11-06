@@ -418,10 +418,16 @@ def test_pre_commit_hook_fails_when_only_a_wrong_version_is_available(
     fake_ruff.chmod(0o755)
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
 
+    path_entries = [str(bin_directory)]
+    if os.name == "nt":
+        path_entries.extend(
+            str(Path(shutil.which(tool)).parent) for tool in ("bash", "git", "tr")
+        )
+
     result = subprocess.run(
         [str(bin_directory / "bash"), str(PRE_COMMIT_PATH)],
         cwd=repo,
-        env={"PATH": str(bin_directory)},
+        env={"PATH": os.pathsep.join(path_entries)},
         capture_output=True,
         text=True,
     )

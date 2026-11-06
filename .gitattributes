@@ -9,3 +9,12 @@ hooks/pre-commit text eol=lf
 # running tests/test-install.sh, and it is also what makes shellcheck report
 # SC1017 on every line of a Windows working tree.
 *.sh text eol=lf
+
+# Batch files must check out with CRLF. cmd.exe tolerates LF for simple
+# line-by-line scripts, but mis-parses labels, goto targets, and multi-line
+# blocks, so an LF-only .bat works until someone adds one and then fails in a
+# way that reads as a logic bug rather than a line-ending problem.
+*.bat text eol=crlf
+
+# The aislop fork pin is byte-checked by tests; keep its newline LF everywhere.
+.aislop/fork-commit text eol=lf
