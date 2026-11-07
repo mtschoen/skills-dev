@@ -85,6 +85,21 @@ def run_install_script(repo_root, *args, cwd=None, env_override=None):
     Returns the CompletedProcess result.
     """
     cmd = ["bash", str(repo_root / "install-skills.sh"), *args]
+    if os.name == "nt" and env_override and "PATH" in env_override:
+        # Git for Windows' bin/bash.exe launcher rewrites PATH at startup,
+        # putting /mingw64/bin and /usr/bin ahead of the inherited value, so
+        # shims in a caller-supplied PATH would lose to the real tools. Restore
+        # the requested PATH inside bash, then exec the real bash (not the
+        # launcher) so it is not rewritten again. PATH and script arguments are
+        # positional parameters, never interpolated into the shell text.
+        cmd = [
+            "bash",
+            "-c",
+            'export PATH="$1"; shift; exec "$BASH" "$@"',
+            "bash",
+            env_override["PATH"],
+            *cmd[1:],
+        ]
     # Strip coverage instrumentation from child processes so staged hook script
     # copies inside temporary pytest directories are not measured as coverage targets.
     run_env = {

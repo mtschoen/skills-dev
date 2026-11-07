@@ -177,10 +177,15 @@ def test_comparison_infrastructure_failure_is_fatal(tmp_repo, tmp_path):
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
     fake_diff = fake_bin / "diff"
-    fake_diff.write_text("#!/usr/bin/env bash\nexit 2\n")
+    diff_marker = tmp_path / "diff-invoked"
+    with fake_diff.open("w", newline="\n") as handle:
+        handle.write(
+            "#!/usr/bin/env bash\n"
+            f"printf '%s\\n' \"$*\" > '{diff_marker.as_posix()}'\n"
+            "exit 2\n"
+        )
     fake_diff.chmod(fake_diff.stat().st_mode | stat.S_IXUSR)
     if os.name == "nt":
-        shutil.copyfile(shutil.which("bash"), fake_bin / "diff.exe")
         fake_bin_path = subprocess.run(
             ["cygpath", "-u", str(fake_bin)], capture_output=True, check=True, text=True
         ).stdout.strip()
@@ -197,6 +202,7 @@ def test_comparison_infrastructure_failure_is_fatal(tmp_repo, tmp_path):
     result = run_install_script(
         tmp_repo, "--check", "--hermes", "compare-broken", env_override=env
     )
+    assert diff_marker.exists(), "the injected diff shim was never invoked"
     assert result.returncode != 0
     assert "could not compare compare-broken" in result.stderr
 
@@ -558,14 +564,17 @@ class TestHermesDestination:
         real_cygpath = shutil.which("cygpath")
         assert real_cygpath is not None
         fake_cygpath = fake_bin / "cygpath"
-        fake_cygpath.write_text(
-            "#!/usr/bin/env bash\n"
-            'if [ "$1" = -u ]; then\n'
-            f"    printf '%s\\n' '{normalized_home}'\n"
-            "else\n"
-            f"    '{real_cygpath}' \"$@\"\n"
-            "fi\n"
-        )
+        cygpath_marker = tmp_path / "cygpath-invoked"
+        with fake_cygpath.open("w", newline="\n") as handle:
+            handle.write(
+                "#!/usr/bin/env bash\n"
+                f"printf '%s\\n' \"$*\" >> '{cygpath_marker.as_posix()}'\n"
+                'if [ "$1" = -u ]; then\n'
+                f"    printf '%s\\n' '{normalized_home}'\n"
+                "else\n"
+                f"    '{real_cygpath}' \"$@\"\n"
+                "fi\n"
+            )
         fake_cygpath.chmod(fake_cygpath.stat().st_mode | stat.S_IXUSR)
         fake_bin_path = subprocess.run(
             ["cygpath", "-u", str(fake_bin)], capture_output=True, check=True, text=True
@@ -589,6 +598,8 @@ class TestHermesDestination:
             },
         )
         assert result.returncode == 0
+        assert cygpath_marker.exists(), "the injected cygpath shim was never invoked"
+        assert "-u" in cygpath_marker.read_text().split()
         assert (normalized_home / "skills" / "hermes-normalized" / "SKILL.md").exists()
 
     def test_hermes_flag_installs_to_override_home(self, tmp_repo, tmp_path):
