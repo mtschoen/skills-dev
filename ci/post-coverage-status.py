@@ -15,7 +15,9 @@ Percent source:
 Set COVERAGE_STEP_OUTCOME to the coverage step's outcome. Any non-success or
 measurement failure posts state=error (pr-crew then reads the gate as
 'unreadable', not silently missing) and still exits 0 so an `if: always()` step
-does not double-fail the job. A POST/network failure DOES raise.
+does not double-fail the job. Publication makes up to three attempts with a
+10-second timeout per request and short backoff. Permanent HTTP errors and
+transport failures that exhaust the retry budget still raise.
 """
 
 from __future__ import annotations
@@ -26,8 +28,15 @@ import json
 import math
 import os
 import sys
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ElementTree
+from contextlib import closing
+
+POST_TIMEOUT_SECONDS = 10
+POST_RETRY_DELAYS_SECONDS = (1, 2)
+RETRYABLE_HTTP_STATUS_CODES = (408, 429, 500, 502, 503, 504)
 
 
 def _percent_from_coverage_json(path: str) -> float:
@@ -83,6 +92,13 @@ def _api_root() -> str:
 
 
 def _post(state: str, description: str) -> None:
+    """Publish with three bounded attempts, then preserve publication failure.
+
+    Each request has a 10-second timeout. Retry transport failures and HTTP 408,
+    429, 500, 502, 503 and 504 with waits of 1 then 2 seconds. Permanent HTTP
+    errors raise immediately. Successful error-status publication returns
+    normally; exhaustion re-raises the final publication exception.
+    """
     server = os.environ["GITHUB_SERVER_URL"]
     repository = os.environ["GITHUB_REPOSITORY"]
     sha = os.environ["GITHUB_SHA"]
@@ -104,7 +120,27 @@ def _post(state: str, description: str) -> None:
             "Content-Type": "application/json",
         },
     )
-    urllib.request.urlopen(request).read()
+    for attempt in range(len(POST_RETRY_DELAYS_SECONDS) + 1):
+        try:
+            with closing(
+                urllib.request.urlopen(request, timeout=POST_TIMEOUT_SECONDS)
+            ) as response:
+                response.read()
+            return
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+                if error.code not in RETRYABLE_HTTP_STATUS_CODES:
+                    raise
+            if attempt == len(POST_RETRY_DELAYS_SECONDS):
+                raise
+            delay = POST_RETRY_DELAYS_SECONDS[attempt]
+            print(
+                f"coverage status publication attempt {attempt + 1} failed: "
+                f"{error}; retrying in {delay}s",
+                file=sys.stderr,
+            )
+            time.sleep(delay)
 
 
 def main(argv: list[str]) -> int:

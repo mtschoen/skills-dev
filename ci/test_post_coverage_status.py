@@ -7,6 +7,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
 import urllib.error
 import urllib.request
@@ -37,21 +38,34 @@ def coverage_status_module():
     return module
 
 
-def test_post_uses_urlopen_default_verified_context(
-    monkeypatch: pytest.MonkeyPatch, coverage_status_module
-) -> None:
+@pytest.fixture
+def post_fakes(monkeypatch: pytest.MonkeyPatch, coverage_status_module):
+    monkeypatch.delenv("GITHUB_API_URL", raising=False)
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://gitea.example.test")
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repository")
     monkeypatch.setenv("GITHUB_SHA", "abc123")
+    monkeypatch.setenv("GITHUB_RUN_ID", "456")
     monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
-    response = mock.Mock()
-    urlopen = mock.Mock(return_value=response)
+    urlopen = mock.Mock()
+    sleep = mock.Mock()
     monkeypatch.setattr(coverage_status_module.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(time, "sleep", sleep)
+    return urlopen, sleep
+
+
+def test_post_uses_urlopen_default_verified_context(
+    post_fakes, coverage_status_module
+) -> None:
+    urlopen, sleep = post_fakes
+    response = mock.Mock()
+    urlopen.return_value = response
 
     coverage_status_module._post("success", "100% line coverage")
 
-    assert urlopen.call_args.kwargs == {}
+    assert urlopen.call_args.kwargs == {"timeout": 10}
     response.read.assert_called_once_with()
+    response.close.assert_called_once_with()
+    sleep.assert_not_called()
 
 
 def test_post_constructs_gitea_status_request(
@@ -112,21 +126,146 @@ def test_post_uses_github_api_url_when_set(
     assert "/api/v1/" not in request.full_url
 
 
-def test_post_propagates_network_failure(
-    monkeypatch: pytest.MonkeyPatch, coverage_status_module
+def test_post_propagates_network_failure_after_bounded_retries(
+    post_fakes, coverage_status_module
 ) -> None:
-    monkeypatch.setenv("GITHUB_SERVER_URL", "https://gitea.example.test")
-    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repository")
-    monkeypatch.setenv("GITHUB_SHA", "abc123")
-    monkeypatch.setenv("GITHUB_TOKEN", "secret-token")
-    monkeypatch.setattr(
-        coverage_status_module.urllib.request,
-        "urlopen",
-        mock.Mock(side_effect=urllib.error.URLError("offline")),
-    )
+    urlopen, sleep = post_fakes
+    error = urllib.error.URLError("offline")
+    urlopen.side_effect = error
 
-    with pytest.raises(urllib.error.URLError, match="offline"):
+    with pytest.raises(urllib.error.URLError, match="offline") as caught:
         coverage_status_module._post("error", "coverage measurement failed")
+
+    assert caught.value is error
+    assert urlopen.call_count == 3
+    assert sleep.call_args_list == [mock.call(1), mock.call(2)]
+    assert all(attempt.kwargs == {"timeout": 10} for attempt in urlopen.call_args_list)
+
+
+def test_post_retries_transient_proxy_failure_issue_108(
+    post_fakes, coverage_status_module
+) -> None:
+    urlopen, sleep = post_fakes
+    response = mock.Mock()
+    urlopen.side_effect = [
+        urllib.error.URLError("Tunnel connection failed: 500 Unable to connect"),
+        response,
+    ]
+
+    assert coverage_status_module._post("success", "87.35% line coverage") is None
+
+    assert urlopen.call_count == 2
+    assert sleep.call_args_list == [mock.call(1)]
+    requests = [attempt.args[0] for attempt in urlopen.call_args_list]
+    assert all(attempt.kwargs == {"timeout": 10} for attempt in urlopen.call_args_list)
+    first_request, second_request = requests
+    assert first_request.full_url == second_request.full_url
+    assert first_request.method == second_request.method == "POST"
+    assert first_request.headers == second_request.headers
+    assert first_request.data == second_request.data
+    response.read.assert_called_once_with()
+    response.close.assert_called_once_with()
+
+
+def test_post_waits_one_then_two_seconds(post_fakes, coverage_status_module) -> None:
+    urlopen, sleep = post_fakes
+    response = mock.Mock()
+    urlopen.side_effect = [
+        urllib.error.URLError("first outage"),
+        urllib.error.URLError("second outage"),
+        response,
+    ]
+
+    coverage_status_module._post("success", "87.35% line coverage")
+
+    assert urlopen.call_count == 3
+    assert sleep.call_args_list == [mock.call(1), mock.call(2)]
+    response.read.assert_called_once_with()
+
+
+@pytest.mark.parametrize("status", [408, 429, 500, 502, 503, 504])
+def test_post_retries_selected_http_status(
+    post_fakes, coverage_status_module, status: int
+) -> None:
+    urlopen, sleep = post_fakes
+    response = mock.Mock()
+    error = urllib.error.HTTPError(
+        "https://gitea.example.test/status", status, "transient", {}, mock.Mock()
+    )
+    urlopen.side_effect = [error, response]
+
+    coverage_status_module._post("success", "87.35% line coverage")
+
+    assert urlopen.call_count == 2
+    assert sleep.call_args_list == [mock.call(1)]
+    response.read.assert_called_once_with()
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422])
+def test_post_rejects_permanent_http_status_without_retry(
+    post_fakes, coverage_status_module, status: int
+) -> None:
+    urlopen, sleep = post_fakes
+    error = urllib.error.HTTPError(
+        "https://gitea.example.test/status", status, "permanent", {}, mock.Mock()
+    )
+    urlopen.side_effect = error
+
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        coverage_status_module._post("success", "87.35% line coverage")
+
+    assert caught.value is error
+    assert urlopen.call_count == 1
+    assert urlopen.call_args.kwargs == {"timeout": 10}
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error",
+    [TimeoutError("timed out"), ConnectionResetError("reset")],
+    ids=["timeout", "connection-reset"],
+)
+def test_post_exhausts_direct_transport_error(
+    post_fakes, coverage_status_module, error: Exception
+) -> None:
+    urlopen, sleep = post_fakes
+    urlopen.side_effect = error
+
+    with pytest.raises(type(error)) as caught:
+        coverage_status_module._post("success", "87.35% line coverage")
+
+    assert caught.value is error
+    assert urlopen.call_count == 3
+    assert sleep.call_args_list == [mock.call(1), mock.call(2)]
+
+
+def test_post_retries_response_read_timeout(post_fakes, coverage_status_module) -> None:
+    urlopen, sleep = post_fakes
+    failed_response = mock.Mock()
+    failed_response.read.side_effect = TimeoutError("timed out")
+    successful_response = mock.Mock()
+    urlopen.side_effect = [failed_response, successful_response]
+
+    coverage_status_module._post("success", "87.35% line coverage")
+
+    assert urlopen.call_count == 2
+    assert sleep.call_args_list == [mock.call(1)]
+    failed_response.close.assert_called_once_with()
+    successful_response.close.assert_called_once_with()
+
+
+def test_post_propagates_unexpected_error(post_fakes, coverage_status_module) -> None:
+    urlopen, sleep = post_fakes
+    error = ValueError("invalid request")
+    urlopen.side_effect = error
+
+    with pytest.raises(ValueError, match="invalid request") as caught:
+        coverage_status_module._post("success", "87.35% line coverage")
+
+    assert caught.value is error
+    assert urlopen.call_count == 1
+    assert urlopen.call_args.kwargs == {"timeout": 10}
+    sleep.assert_not_called()
 
 
 def test_percent_from_coverage_json(tmp_path: Path, coverage_status_module) -> None:
@@ -259,6 +398,138 @@ def test_main_posts_error_when_coverage_step_failed(
     post.assert_called_once_with("error", "coverage step failed")
 
 
+@pytest.mark.parametrize(
+    (
+        "report_contents",
+        "coverage_step_outcome",
+        "expected_state",
+        "expected_description",
+        "expected_stdout",
+        "measurement_failure",
+    ),
+    [
+        (
+            json.dumps({"totals": {"percent_covered": 87.346}}),
+            "success",
+            "success",
+            "87.35% line coverage",
+            "posted pr-crew/coverage success: 87.35% line coverage\n",
+            False,
+        ),
+        (
+            None,
+            "success",
+            "error",
+            "coverage measurement failed",
+            "",
+            True,
+        ),
+        (
+            None,
+            "failure",
+            "error",
+            "coverage step failed",
+            "",
+            False,
+        ),
+    ],
+    ids=["measured-success", "measurement-error", "failed-step"],
+)
+def test_main_recovers_transient_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post_fakes,
+    coverage_status_module,
+    capsys,
+    report_contents: str | None,
+    coverage_step_outcome: str,
+    expected_state: str,
+    expected_description: str,
+    expected_stdout: str,
+    measurement_failure: bool,
+) -> None:
+    urlopen, sleep = post_fakes
+    report_path = tmp_path / "coverage.json"
+    if report_contents is not None:
+        report_path.write_text(report_contents)
+    monkeypatch.setenv("COVERAGE_STEP_OUTCOME", coverage_step_outcome)
+    response = mock.Mock()
+    urlopen.side_effect = [urllib.error.URLError("offline"), response]
+
+    result = coverage_status_module.main(
+        ["post-coverage-status.py", "--coverage-json", str(report_path)]
+    )
+
+    assert result == 0
+    assert urlopen.call_count == 2
+    assert sleep.call_args_list == [mock.call(1)]
+    payload = json.loads(urlopen.call_args.args[0].data)
+    assert payload["state"] == expected_state
+    assert payload["description"] == expected_description
+    captured = capsys.readouterr()
+    assert captured.out == expected_stdout
+    assert ("coverage measurement failed:" in captured.err) is measurement_failure
+
+
+@pytest.mark.parametrize(
+    (
+        "report_contents",
+        "coverage_step_outcome",
+        "expected_description",
+        "measurement_failure",
+    ),
+    [
+        (
+            json.dumps({"totals": {"percent_covered": 87.346}}),
+            "success",
+            "87.35% line coverage",
+            False,
+        ),
+        (None, "success", "coverage measurement failed", True),
+        (None, "failure", "coverage step failed", False),
+    ],
+    ids=["measured-success", "measurement-error", "failed-step"],
+)
+def test_main_propagates_exhausted_publication(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post_fakes,
+    coverage_status_module,
+    capsys,
+    report_contents: str | None,
+    coverage_step_outcome: str,
+    expected_description: str,
+    measurement_failure: bool,
+) -> None:
+    urlopen, sleep = post_fakes
+    report_path = tmp_path / "coverage.json"
+    if report_contents is not None:
+        report_path.write_text(report_contents)
+    monkeypatch.setenv("COVERAGE_STEP_OUTCOME", coverage_step_outcome)
+    error = urllib.error.URLError("offline")
+    urlopen.side_effect = error
+
+    with pytest.raises(urllib.error.URLError, match="offline") as caught:
+        coverage_status_module.main(
+            ["post-coverage-status.py", "--coverage-json", str(report_path)]
+        )
+
+    assert caught.value is error
+    assert urlopen.call_count == 3
+    assert sleep.call_args_list == [mock.call(1), mock.call(2)]
+    expected_state = (
+        "error"
+        if coverage_step_outcome != "success" or measurement_failure
+        else "success"
+    )
+    payload = json.loads(urlopen.call_args.args[0].data)
+    assert payload["state"] == expected_state
+    assert payload["description"] == expected_description
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert ("coverage measurement failed:" in captured.err) is measurement_failure
+
+
 def test_main_reads_cobertura_reports(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, coverage_status_module
 ) -> None:
@@ -334,8 +605,12 @@ class Response:
     def read(self):
         return b""
 
+    def close(self):
+        pass
 
-def capture_urlopen(request):
+
+def capture_urlopen(request, *, timeout):
+    assert timeout == 10
     with open(os.environ["CAPTURED_REQUEST_PATH"], "wb") as captured_request:
         captured_request.write(request.data)
     return Response()
@@ -369,6 +644,76 @@ urllib.request.urlopen = capture_urlopen
     assert completed_process.returncode == 0
     assert "coverage step did not succeed: failure" in completed_process.stderr
     assert json.loads(captured_request_path.read_text())["state"] == "error"
+
+
+def test_exhausted_publication_entry_point_fails(tmp_path: Path) -> None:
+    report_path = tmp_path / "coverage.json"
+    report_path.write_text(json.dumps({"totals": {"percent_covered": 100}}))
+    publication_record_path = tmp_path / "publication-record.json"
+    shim_directory = tmp_path / "python-shim"
+    shim_directory.mkdir()
+    (shim_directory / "sitecustomize.py").write_text(
+        """import json
+import os
+import time
+import urllib.error
+import urllib.request
+
+attempts = 0
+delays = []
+
+
+def record_attempts():
+    with open(os.environ["PUBLICATION_RECORD_PATH"], "w") as record_file:
+        json.dump({"attempts": attempts, "delays": delays}, record_file)
+
+
+def fail_urlopen(request, *, timeout):
+    assert timeout == 10
+    global attempts
+    attempts += 1
+    record_attempts()
+    raise urllib.error.URLError("offline")
+
+
+def record_delay(delay):
+    delays.append(delay)
+    record_attempts()
+
+
+urllib.request.urlopen = fail_urlopen
+time.sleep = record_delay
+"""
+    )
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "COVERAGE_STEP_OUTCOME": "success",
+            "GITHUB_REPOSITORY": "owner/repository",
+            "GITHUB_SERVER_URL": "https://gitea.example.test",
+            "GITHUB_SHA": "abc123",
+            "GITHUB_TOKEN": "secret-token",
+            "PUBLICATION_RECORD_PATH": str(publication_record_path),
+            "PYTHONPATH": str(shim_directory),
+        }
+    )
+
+    completed_process = subprocess.run(
+        [sys.executable, str(SCRIPT_PATH), "--coverage-json", str(report_path)],
+        capture_output=True,
+        check=False,
+        env=environment,
+        text=True,
+        timeout=SUBPROCESS_HANG_GUARD_SECONDS,
+    )
+
+    assert completed_process.returncode != 0
+    assert json.loads(publication_record_path.read_text()) == {
+        "attempts": 3,
+        "delays": [1, 2],
+    }
+    assert "URLError: <urlopen error offline>" in completed_process.stderr
+    assert "posted pr-crew/coverage success" not in completed_process.stdout
 
 
 def test_workflow_covers_and_lints_publisher() -> None:
