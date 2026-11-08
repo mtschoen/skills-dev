@@ -82,7 +82,9 @@ def make_skill(repo_root, name, files=None):
 def run_install_script(repo_root, *args, cwd=None, env_override=None):
     """Run install-skills.sh with the given arguments.
 
-    Returns the CompletedProcess result.
+    On native Windows, restore an explicit POSIX PATH after Git Bash startup,
+    then run the installer in that same shell so the bin/bash.exe wrapper cannot
+    displace injected tool directories. Returns the CompletedProcess result.
     """
     cmd = ["bash", str(repo_root / "install-skills.sh"), *args]
     if os.name == "nt" and env_override and "PATH" in env_override:

@@ -12,6 +12,7 @@ repo and stages the files - the installer enumerates shippable content via
 
 import json
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -176,15 +177,7 @@ def test_comparison_infrastructure_failure_is_fatal(tmp_repo, tmp_path):
 
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
-    fake_diff = fake_bin / "diff"
-    diff_marker = tmp_path / "diff-invoked"
-    with fake_diff.open("w", newline="\n") as handle:
-        handle.write(
-            "#!/usr/bin/env bash\n"
-            f"printf '%s\\n' \"$*\" > '{diff_marker.as_posix()}'\n"
-            "exit 2\n"
-        )
-    fake_diff.chmod(fake_diff.stat().st_mode | stat.S_IXUSR)
+    invocations = fake_bin / "diff-invocations"
     if os.name == "nt":
         fake_bin_path = subprocess.run(
             ["cygpath", "-u", str(fake_bin)], capture_output=True, check=True, text=True
@@ -197,14 +190,42 @@ def test_comparison_infrastructure_failure_is_fatal(tmp_repo, tmp_path):
         ).stdout
         env["PATH"] = f"{fake_bin_path}:{shell_path}"
     else:
+        fake_bin_path = str(fake_bin)
         env["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
+
+    invocation_path = shlex.quote(f"{fake_bin_path}/diff-invocations")
+    fake_diff = fake_bin / "diff"
+    fake_diff.write_text(
+        "#!/usr/bin/env bash\n"
+        f"printf 'call\\n' >> {invocation_path}\n"
+        f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
+        "exit 2\n",
+        newline="\n",
+    )
+    fake_diff.chmod(fake_diff.stat().st_mode | stat.S_IXUSR)
 
     result = run_install_script(
         tmp_repo, "--check", "--hermes", "compare-broken", env_override=env
     )
-    assert diff_marker.exists(), "the injected diff shim was never invoked"
     assert result.returncode != 0
     assert "could not compare compare-broken" in result.stderr
+    diff_args = invocations.read_text().splitlines()
+    assert diff_args[0] == "call"
+    diff_args = diff_args[1:]
+    assert diff_args[:9] == [
+        "-rq",
+        "-x",
+        "__pycache__",
+        "-x",
+        "*.pyc",
+        "-x",
+        "*.pyo",
+        "-x",
+        ".pytest_cache",
+    ]
+    assert len(diff_args) == 11
+    assert diff_args[-2].rsplit("/", 1)[-1].startswith("skillinst.")
+    assert diff_args[-1].endswith("/hermes-home/skills/compare-broken")
 
 
 def test_setup_debuggers_runs_selected_skill_script(tmp_repo, tmp_path):
@@ -560,22 +581,19 @@ class TestHermesDestination:
         make_skill(tmp_repo, "hermes-normalized")
         fake_bin = tmp_path / "fake-bin"
         fake_bin.mkdir()
+        raw_home = tmp_path / "un-normalized-hermes-home"
         normalized_home = tmp_path / "normalized-hermes-home"
         real_cygpath = shutil.which("cygpath")
         assert real_cygpath is not None
-        fake_cygpath = fake_bin / "cygpath"
-        cygpath_marker = tmp_path / "cygpath-invoked"
-        with fake_cygpath.open("w", newline="\n") as handle:
-            handle.write(
-                "#!/usr/bin/env bash\n"
-                f"printf '%s\\n' \"$*\" >> '{cygpath_marker.as_posix()}'\n"
-                'if [ "$1" = -u ]; then\n'
-                f"    printf '%s\\n' '{normalized_home}'\n"
-                "else\n"
-                f"    '{real_cygpath}' \"$@\"\n"
-                "fi\n"
-            )
-        fake_cygpath.chmod(fake_cygpath.stat().st_mode | stat.S_IXUSR)
+        real_cygpath_shell = subprocess.run(
+            ["cygpath", "-u", real_cygpath], capture_output=True, check=True, text=True
+        ).stdout.strip()
+        normalized_home_shell = subprocess.run(
+            ["cygpath", "-u", str(normalized_home)],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout.strip()
         fake_bin_path = subprocess.run(
             ["cygpath", "-u", str(fake_bin)], capture_output=True, check=True, text=True
         ).stdout.strip()
@@ -586,21 +604,40 @@ class TestHermesDestination:
             text=True,
         ).stdout
 
+        invocations = fake_bin / "cygpath-invocations"
+        invocation_path = shlex.quote(f"{fake_bin_path}/cygpath-invocations")
+        fake_cygpath = fake_bin / "cygpath"
+        fake_cygpath.write_text(
+            "#!/usr/bin/env bash\n"
+            f"printf 'call\\n' >> {invocation_path}\n"
+            f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
+            'if [ "$1" = -u ]; then\n'
+            f"    printf '%s\\n' {shlex.quote(normalized_home_shell)}\n"
+            "else\n"
+            f'    {shlex.quote(real_cygpath_shell)} "$@"\n'
+            "fi\n",
+            newline="\n",
+        )
+        fake_cygpath.chmod(fake_cygpath.stat().st_mode | stat.S_IXUSR)
+
         result = run_install_script(
             tmp_repo,
             "--hermes",
             "-y",
             "hermes-normalized",
             env_override={
-                "HERMES_HOME": r"C:\\un-normalized-hermes-home",
+                "HERMES_HOME": str(raw_home),
                 "HOME": str(tmp_path / "home"),
                 "PATH": f"{fake_bin_path}:{shell_path}",
             },
         )
         assert result.returncode == 0
-        assert cygpath_marker.exists(), "the injected cygpath shim was never invoked"
-        assert "-u" in cygpath_marker.read_text().split()
         assert (normalized_home / "skills" / "hermes-normalized" / "SKILL.md").exists()
+        cygpath_args = invocations.read_text().splitlines()
+        assert cygpath_args[:3] == ["call", "-u", str(raw_home)]
+        assert cygpath_args[3:5] == ["call", "-w"]
+        assert len(cygpath_args) == 6
+        assert cygpath_args[5].rstrip("/").endswith("/hermes-normalized")
 
     def test_hermes_flag_installs_to_override_home(self, tmp_repo, tmp_path):
         make_skill(tmp_repo, "hermes-skill")
