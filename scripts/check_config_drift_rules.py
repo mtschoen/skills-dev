@@ -80,7 +80,9 @@ _EXTRA_SKILL_ROOT_GLOBS = ("packages/*/skills/*", "satellites/*/skills/*")
 
 # Textual invariants for .github/workflows/lint.yml, checked without yaml
 _MARKDOWNLINT_STEP = re.compile(r"markdownlint", re.IGNORECASE)
-_PUSH_BRANCH_MAIN = re.compile(r"push:\s*\n\s*branches:\s*\[main\]")
+_PUSH_BRANCH_MAIN = re.compile(
+    r"push:\s*\n\s*branches:\s*\[main(?:,\s*'pr-crew/merge-train/\*\*')?\]"
+)
 _PULL_REQUEST_BRANCH_MAIN = re.compile(r"pull_request:\s*\n\s*branches:\s*\[main\]")
 _WORKFLOW_DISPATCH = re.compile(r"^\s*workflow_dispatch\s*:", re.MULTILINE)
 _TIMEOUT_MINUTES = re.compile(r"^\s*timeout-minutes\s*:", re.MULTILINE)
@@ -287,12 +289,35 @@ def _classify_token(token: str) -> tuple[str, str]:
 # line into individual command invocations before matching a tool name, so a
 # tool name is only read as an invocation when it leads its own command - not
 # whenever it appears later as an argument to something else on the line.
-_COMMAND_SEPARATORS = re.compile(r"&&|\|\||[;|]")
+_COMMAND_SEPARATORS = re.compile(r"&&|\|\||;")
 
 # A `python -m <module>` / `python3 -m <module>` / `py -m <module>` prefix,
 # stripped before matching a tool name so `python -m pytest tests -q` is
 # still recognized as a pytest invocation.
 _MODULE_INVOCATION_PREFIX = re.compile(r"^(?:python3?|py)\s+-m\s+")
+
+# Only `git ls-files ... | xargs [flags] <tool>` credits xargs with the
+# git ls-files pathspecs; other xargs inputs are not credited as coverage.
+_GIT_LS_FILES_XARGS = re.compile(
+    r"^git\s+ls-files\b(?P<ls_args>[^|]*)\|\s*xargs\s+(?:-\S+\s+)*(?P<cmd>[^|]+)$"
+)
+
+
+def _split_command_segments(line: str) -> list[str]:
+    """Split a shell line into command segments, resolving `git ls-files | xargs`."""
+    segments = []
+    for clause in _COMMAND_SEPARATORS.split(line):
+        match = _GIT_LS_FILES_XARGS.match(clause.strip())
+        if match:
+            pathspecs = [
+                token.strip("'\"")
+                for token in match.group("ls_args").split()
+                if not token.startswith("-")
+            ]
+            segments.append(f"{match.group('cmd')} {' '.join(pathspecs)}".strip())
+        else:
+            segments.extend(s.strip() for s in clause.split("|") if s.strip())
+    return segments
 
 
 def tool_run_targets(
@@ -330,10 +355,7 @@ def tool_run_targets(
         if not isinstance(run, str):
             continue
         for line in run.splitlines():
-            for segment in _COMMAND_SEPARATORS.split(line):
-                segment = segment.strip()
-                if not segment:
-                    continue
+            for segment in _split_command_segments(line):
                 invocation = _MODULE_INVOCATION_PREFIX.sub("", segment, count=1)
                 match = command_pattern.match(invocation)
                 if not match:

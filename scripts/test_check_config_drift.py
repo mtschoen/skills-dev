@@ -218,6 +218,40 @@ def test_shellcheck_targets_reads_scandir_from_an_action_step():
     assert guard.shellcheck_targets(workflow) == [("dir", "")]
 
 
+def test_shellcheck_targets_resolves_piped_git_ls_files_xargs_step():
+    workflow = guard.parse_workflow_yaml(
+        "steps:\n"
+        "  - run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=error\n"
+    )
+    targets = guard.shellcheck_targets(workflow)
+    assert targets == [("glob", "*.sh")]
+    assert guard.path_is_covered(targets, "scripts/deploy.sh")
+
+
+def test_shellcheck_targets_ignores_xargs_not_fed_by_git_ls_files():
+    workflow = guard.parse_workflow_yaml(
+        "steps:\n  - run: find scripts -name '*.sh' | xargs shellcheck\n"
+    )
+    assert guard.shellcheck_targets(workflow) is None
+
+
+def test_shellcheck_targets_git_ls_files_without_pathspec_covers_everything():
+    workflow = guard.parse_workflow_yaml(
+        "steps:\n  - run: git ls-files | xargs shellcheck\n"
+    )
+    targets = guard.shellcheck_targets(workflow)
+    assert targets is not None
+    assert guard.path_is_covered(targets, "any/where/deploy.sh")
+
+
+def test_shellcheck_targets_requires_a_real_pipe_between_segments():
+    for separator in ("&&", ";", "||"):
+        workflow = guard.parse_workflow_yaml(
+            f"steps:\n  - run: git ls-files '*.sh' {separator} xargs shellcheck\n"
+        )
+        assert guard.shellcheck_targets(workflow) is None
+
+
 def test_shellcheck_targets_returns_none_without_a_shellcheck_step():
     workflow = guard.parse_workflow_yaml("steps:\n  - run: ruff check .\n")
     assert guard.shellcheck_targets(workflow) is None
@@ -425,6 +459,26 @@ def test_check_lint_workflow_accepts_the_canonical_shape(tmp_path):
     (tmp_path / "alpha").mkdir()
     _write_lint_yml(tmp_path / "alpha", _GOOD_LINT_YML)
     assert guard.check_lint_workflow(tmp_path, "alpha") == []
+
+
+_MERGE_TRAIN_LINT_YML = _GOOD_LINT_YML.replace(
+    "branches: [main]\n  pull_request",
+    "branches: [main, 'pr-crew/merge-train/**']\n  pull_request",
+)
+
+
+def test_check_lint_workflow_accepts_merge_train_push_branches(tmp_path):
+    (tmp_path / "alpha").mkdir()
+    _write_lint_yml(tmp_path / "alpha", _MERGE_TRAIN_LINT_YML)
+    assert guard.check_lint_workflow(tmp_path, "alpha") == []
+
+
+def test_check_lint_workflow_rejects_push_trigger_without_branch_filter(tmp_path):
+    (tmp_path / "alpha").mkdir()
+    unfiltered = _GOOD_LINT_YML.replace("  push:\n    branches: [main]\n", "  push:\n")
+    _write_lint_yml(tmp_path / "alpha", unfiltered)
+    errors = guard.check_lint_workflow(tmp_path, "alpha")
+    assert errors == ["alpha: lint.yml push trigger is not branch-filtered to main"]
 
 
 # --- check_ruff_pin ---
