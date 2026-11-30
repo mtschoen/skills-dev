@@ -124,6 +124,10 @@ jobs:
     # This also covers the other half of one branch: install-skills.sh prefers
     # rsync and falls back to `cp -a`. The ubuntu runner has rsync; Git Bash on
     # Windows does not, so the fallback is only ever exercised here.
+    #
+    # Set the repository Actions variable WINDOWS_CI to "off" while no Windows
+    # runner is online: the job then reports Skipped instead of queueing forever.
+    if: vars.WINDOWS_CI != 'off'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
