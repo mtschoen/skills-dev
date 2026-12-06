@@ -8,7 +8,28 @@ on:
   workflow_dispatch:
 
 jobs:
+  changes:
+    # Classifies the pull request from its changed paths alone (merge-base diff,
+    # see ci/classify_changes.py). pin_only is true when `.aislop/fork-commit` is
+    # the only changed path; the jobs that cannot be affected by an aislop pin
+    # bump then report Skipped (a job-level `if:`, so no runner slot is taken,
+    # and the wildcard required context accepts Skipped). aislop itself does not
+    # depend on this job and always runs. Pushes always answer false.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      pin_only: ${{ steps.classify.outputs.pin_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify the changed paths
+        id: classify
+        run: python3 ci/classify_changes.py
+
   markdown:
+    needs: changes
+    if: "!cancelled() && needs.changes.outputs.pin_only != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -22,6 +43,8 @@ jobs:
     # (agentskills, from the pinned skills-ref package). Catches strict-YAML
     # parse failures (apostrophe-in-single-quote, flattened block scalar) plus
     # the spec's naming/field rules. Needs submodules checked out.
+    needs: changes
+    if: "!cancelled() && needs.changes.outputs.pin_only != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -38,6 +61,8 @@ jobs:
         run: uv run --no-sync pytest tests/test_validate_skills.py
 
   coverage:
+    needs: changes
+    if: "!cancelled() && needs.changes.outputs.pin_only != 'true'"
     # Measures umbrella Python line coverage (scripts/ and ci/) and posts it
     # as the pr-crew/coverage commit status that pr-crew's coverage gate reads
     # on the default branch (status contract: pr-crew docs/coverage-gate.md).
@@ -81,6 +106,8 @@ jobs:
     # skill submodule owns its own gate, so submodules are not checked out and
     # the paths are scoped explicitly (config: pyproject.toml). Zero findings
     # is the bar - see TEST-REPORT.md.
+    needs: changes
+    if: "!cancelled() && needs.changes.outputs.pin_only != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -101,6 +128,8 @@ jobs:
 
   shellcheck:
     # Lint umbrella-owned shell scripts only (submodule hooks own their gates).
+    needs: changes
+    if: "!cancelled() && needs.changes.outputs.pin_only != 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -127,7 +156,8 @@ jobs:
     #
     # Set the repository Actions variable WINDOWS_CI to "off" while no Windows
     # runner is online: the job then reports Skipped instead of queueing forever.
-    if: vars.WINDOWS_CI != 'off'
+    needs: changes
+    if: "!cancelled() && vars.WINDOWS_CI != 'off' && needs.changes.outputs.pin_only != 'true'"
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
