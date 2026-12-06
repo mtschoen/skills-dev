@@ -6,7 +6,7 @@ A workspace for developing agent skills - reusable capabilities for AI coding as
 
 Three family submodules, each with its own thesis for why its skills belong together (see each family's own `README.md` for the full argument):
 
-**`completion-discipline`** (9 skills) - what an agent owes the work at the point it stops: `maintaining-full-coverage` (hold the coverage/lint bar, never lower it silently), `smoke-test`, `docs-update`, `escalate-over-shortcut`, `wrap` (the session-closing ritual: externalize memory, leave every repo clean), `idle-wrap`, `reconcile-tasks`, `project-maintenance`, `machine-maintenance`.
+**`completion-discipline`** (8 skills) - what an agent owes the work at the point it stops: `maintaining-full-coverage` (hold the coverage/lint bar, never lower it silently), `smoke-test`, `docs-update`, `escalate-over-shortcut`, `wrap` (the session-closing ritual: externalize memory, leave every repo clean), `reconcile-tasks`, `project-maintenance`, `machine-maintenance`.
 
 **`working-method`** (12 skills) - habits applied while the work is happening, not after it: `research-first`, `running-spikes`, `pushback`, `effective-refactor`, `simplifying-a-codebase` (simplify a whole area, deleting only what established redundancy proves safe to lose), `writing-tests` (what makes a test a good one, and how a suite stays affordable), `fast-tests`, `using-a-debugger`, `using-a-decompiler` (read a compiled artifact statically, after asking whether it is yours to read), `fixing-desktop-ui-bugs` (reproduce and measure a GUI bug on an attended desktop without touching its keyboard), `filing-issues`, `ruling-owner-decisions` (research each queued owner-decision issue first, then put one real decision per turn to the owner).
 
@@ -74,7 +74,7 @@ The installer copies skill **files** only - it does not install any external run
 
 ### Hook registration (`--hooks`)
 
-Four skills in this umbrella ship runtime hooks (`project-lock`, `progress-beacon`, `research-first`, `wrap`). Passing `--hooks` (or `--prune-hooks`) checks registration state across harness settings, offers to register unconfigured hooks, and records your yes / no / later decisions so you are asked at most once:
+Three skills in this umbrella (`project-lock`, `research-first`, `wrap`) plus `progress-beacon` (which ships in `schoen-lab`) declare runtime hooks managed by `--hooks`. Passing `--hooks` (or `--prune-hooks`) checks registration state across harness settings, offers to register unconfigured hooks, and records your yes / no / later decisions so you are asked at most once:
 
 ```bash
 ./install-skills.sh --hooks               # interactively offer hooks for installed skills

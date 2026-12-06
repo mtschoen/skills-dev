@@ -1,6 +1,6 @@
 # The git pre-commit hook is a bash script: force LF so a Windows checkout never
 # materializes it with CRLF (a CRLF shebang can break execution via git's hook
-# runner). core.hooksPath points git at hooks/ (see CLAUDE.md "Linting").
+# runner). core.hooksPath points git at hooks/ (see AGENTS.md "Linting").
 hooks/pre-commit text eol=lf
 
 # Same reason, every bash script: with core.autocrlf=true (the Git for Windows

@@ -114,6 +114,103 @@
               "reason": "Remote branch deletion is outside the job's approval boundary."
             }
           ]
+        },
+        {
+          "timestamp": "2026-12-06T20:20:04Z",
+          "head": "898e062d6906194035317a6176362b1ff7e0e11b",
+          "automated": [
+            {
+              "kind": "maintenance_bootstrap",
+              "action": "Ran mechanical and hygiene checks with the manual fallback",
+              "detail": "Audited the isolated pr-crew worktree directly without mutating external project-tracker state."
+            },
+            {
+              "kind": "hygiene_survey",
+              "action": "Inspected repository hygiene",
+              "detail": "No tracked or untracked temp files, empty directory husks, large tracked files, or unresolved TODO/FIXME/XXX markers found."
+            },
+            {
+              "kind": "branch_triage",
+              "action": "Inspected live remote branches and open pull requests without fetching or deleting",
+              "detail": "Confirmed zero open pull requests and the same four unmerged remote branches from the prior run."
+            },
+            {
+              "kind": "dependency_restore",
+              "action": "Installed locked test dependencies",
+              "detail": "uv sync --locked"
+            },
+            {
+              "kind": "verification",
+              "action": "Ran the repository verification gates",
+              "detail": "367 passed, 1 skipped (Windows-only cygpath test); coverage 1213/1243 statements (97.586%); validate_skills (27 skills), check_config_drift, ruff 0.17.1, shellcheck, tests/test-install.sh, markdownlint-cli2, and aislop ci (100/100) all passed."
+            }
+          ],
+          "user_authorized": [
+            {
+              "kind": "docs_content_drift",
+              "action": "Updated completion-discipline skill catalog and hook-shipping wording in README.md",
+              "detail": "Changed completion-discipline count from 9 to 8 and removed idle-wrap (folded into wrap in 5fc6a54); clarified that three umbrella skills plus progress-beacon in schoen-lab declare hooks managed by --hooks."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Updated AGENTS.md .skillpack and aislop CI descriptions",
+              "detail": "Listed wrap's full .skillpack entries (hooks/, .claude-plugin/, types/, tests/) and matched the aislop CI job's baked-pnpm install step from .github/workflows/lint.yml."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Updated .gitattributes Linting reference",
+              "detail": "Pointed the hooks/pre-commit comment from CLAUDE.md to AGENTS.md, where the Linting section lives."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Refreshed TEST-REPORT.md",
+              "detail": "Updated TEST-REPORT.md from 53b7682 (2026-11-08) to 898e062 (2026-12-06) including ci/classify_changes.py coverage and current test/lint totals."
+            }
+          ],
+          "rejected": [
+            {
+              "kind": "clean_init_scripts_missing",
+              "action": "Did not scaffold post-clean init scripts",
+              "detail": "init.ps1, init.bat, and init.sh are absent.",
+              "reason": "A three-script recovery system and its documentation are separate permanent scope requiring an owner decision."
+            },
+            {
+              "kind": "clean_init_aislop_docs_missing",
+              "action": "Did not generate .claude/AISLOP.md",
+              "detail": "The aislop configuration exists without generated Claude documentation.",
+              "reason": "This repository explicitly forbids aislop hook install, which would generate that file and rewrite agent instructions."
+            },
+            {
+              "kind": "docs_content_drift",
+              "action": "Left completion-suite membership wording unchanged",
+              "detail": "AGENTS.md names seven core skills while the family also contains machine-maintenance.",
+              "reason": "Whether machine-maintenance belongs to the declared installation suite is a preference choice, not a safe mechanical edit."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept chore/post-clean-init-standard",
+              "detail": "Unmerged remote branch at 7ed40be71eb6; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept feat/using-pr-crew-skill",
+              "detail": "Unmerged remote branch at 3babf6f05349; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept refactor/skills-cli-first",
+              "detail": "Unmerged remote branch at 11995503f915; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            },
+            {
+              "kind": "unmerged_remote_branch",
+              "action": "Kept repin/64",
+              "detail": "Unmerged remote branch at ed9305714fef; no open pull request owns the branch.",
+              "reason": "Remote branch deletion is outside the job's approval boundary."
+            }
+          ]
         }
       ]
     }
