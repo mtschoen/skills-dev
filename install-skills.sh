@@ -507,7 +507,10 @@ if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && [ "$ABORT" != 1 ] && 
             echo "running debugger dependency setup ($setup_script)"
             setup_args=()
             [ "$DRY_RUN" = 1 ] && setup_args+=(--dry-run)
-            "$python_bin" "$setup_script" "${setup_args[@]+"${setup_args[@]}"}" || true
+            if ! "$python_bin" "$setup_script" "${setup_args[@]+"${setup_args[@]}"}"; then
+                echo "debugger dependency setup failed." >&2
+                APPLY_FAILED=1
+            fi
         fi
     fi
 fi

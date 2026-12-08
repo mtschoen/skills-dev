@@ -114,9 +114,26 @@ import os
 from pathlib import Path
 
 Path(os.environ["DEBUGGER_MARKER"]).write_text("ran", encoding="utf-8")
+raise SystemExit(int(os.environ.get("DEBUGGER_SETUP_EXIT", "0")))
 PY
     ( cd "$s" && git init -q && git add SKILL.md scripts/setup-debuggers.py && \
         git -c user.email=t@t -c user.name=t commit -qm init )
+}
+
+assert_debugger_setup_failure() {
+    local label="$1" marker="$WORK/debugger-setup-failed-$1" status
+    local stderr="$WORK/debugger-setup-stderr-$1"
+    shift
+    DEBUGGER_MARKER="$(native_path "$marker")" DEBUGGER_SETUP_EXIT=7 "$@" >/dev/null 2>"$stderr"
+    status=$?
+    assert_exists "$label: failing debugger setup ran" "$marker"
+    if [ "$status" -ne 0 ]; then
+        pass "$label: failed debugger setup exits nonzero"
+    else
+        fail "$label: failed debugger setup exit $status"
+    fi
+    assert_contains "$label: debugger setup diagnostic goes to stderr" \
+        "$stderr" "debugger dependency setup failed"
 }
 
 add_hook_skill_fixture() {
@@ -212,6 +229,12 @@ assert_exists ".sh: claude settings.json created" "$HOME_SH/.claude/settings.jso
 assert_contains ".sh: pre_tool_use registered in settings.json" "$HOME_SH/.claude/settings.json" "pre_tool_use.py"
 assert_exists ".sh: hook decisions file created" "$HOME_SH/.claude/skills/.hook-decisions.json"
 assert_contains ".sh: hook decision recorded" "$HOME_SH/.claude/skills/.hook-decisions.json" "project-lock/pre_tool_use"
+
+echo "[.sh] failed debugger setup"
+add_debugger_fixture "$SRC"
+assert_debugger_setup_failure ".sh" \
+    env HOME="$HOME_SH" USERPROFILE="$HOME_SH_NATIVE" SKILLS_SRC_ROOT="$SRC" \
+    bash "$REPO_ROOT/install-skills.sh" -y --claude --setup-debuggers using-a-debugger
 
 # ===== .bat under test (Windows only) =====
 if command -v cmd.exe >/dev/null 2>&1; then
@@ -385,6 +408,11 @@ if command -v cmd.exe >/dev/null 2>&1; then
     mv "$SRC2/demoskill/.git/HEAD.broken" "$SRC2/demoskill/.git/HEAD"
     if [ "$bat_fatal_debugger_rc" -ne 0 ]; then pass ".bat: fatal source failure exits nonzero with debugger setup requested"; else fail ".bat: fatal source failure exit $bat_fatal_debugger_rc"; fi
     assert_absent ".bat: fatal source failure skips debugger setup" "$DEBUGGER_MARKER"
+
+    echo "[.bat] failed debugger setup"
+    assert_debugger_setup_failure ".bat" \
+        env ERRORLEVEL=0 USERPROFILE="$HOME_BAT_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" -y --claude --setup-debuggers using-a-debugger
 
     USERPROFILE="$HOME_HERMES_WIN" HERMES_HOME="$HOME_HERMES_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
         cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" --check --hermes demoskill >/dev/null

@@ -183,10 +183,15 @@ if not defined PYBIN (
 echo.
 echo running debugger dependency setup ^(!setup_script!^)
 if "!DRY_RUN!"=="1" (
-    "!PYBIN!" "!setup_script!" --dry-run
+    "!PYBIN!" "!setup_script!" --dry-run || call :debugger_setup_failed
 ) else (
-    "!PYBIN!" "!setup_script!"
+    "!PYBIN!" "!setup_script!" || call :debugger_setup_failed
 )
+exit /b 0
+
+:debugger_setup_failed
+echo debugger dependency setup failed. 1>&2
+set "APPLY_FAILED=1"
 exit /b 0
 
 :manage_hooks
