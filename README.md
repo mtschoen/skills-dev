@@ -70,7 +70,16 @@ Supported destination flags:
 
 Each skill directory has `SKILL.md` at its root. The installer ships only **git-tracked** files, filtered to a top-level allowlist: `SKILL.md` + `scripts/` + `references/` + `assets/`, plus any extra top-level entries a skill declares in an optional `.skillpack` manifest at its own root. Dev-only content (`evals/`, `tests/`, `workspace/`, `README.md`, `LICENSE`, etc.) is excluded by omission, and generated junk can never leak because untracked files are never shipped.
 
-The installer copies skill **files** only - it does not install any external runtime tooling a skill needs. Some skills have such prerequisites (e.g. `using-a-debugger` needs a debugger binary like netcoredbg/gdb/lldb/cdb plus Python 3; `cost-estimator` needs its data sources). Each such skill documents its prerequisites in its own `references/` (for `using-a-debugger`, see `references/tooling-setup.md`) and README - check there after installing.
+By default the installer copies skill **files** only - it does not install any external runtime tooling a skill needs. Some skills have such prerequisites (e.g. `using-a-debugger` needs a debugger binary like netcoredbg/gdb/lldb/cdb plus Python 3; `cost-estimator` needs its data sources). Each such skill documents its prerequisites in its own `references/` (for `using-a-debugger`, see `references/tooling-setup.md`) and README - check there after installing.
+
+### Debugger setup (`--setup-debuggers`)
+
+The one exception is opt-in. Passing `--setup-debuggers` (both `install-skills.sh` and `install-skills.bat`) runs `using-a-debugger`'s `scripts/setup-debuggers.py` once after the copy, which detects the debuggers that skill drives (netcoredbg, gdb, lldb, cdb, gated by platform) and attempts to install missing ones where supported; it is idempotent. Where automatic installation is unsupported, it prints manual follow-up without failing. This step can download and install external tools. It runs only when `using-a-debugger` is among the skills being installed (all skills are, when none are named) and Python is on `PATH`, is skipped under `--check` and after a failed install, and passes `--dry-run` through to the script under `-n`. A failing setup script makes the installer exit nonzero.
+
+```bash
+./install-skills.sh -y --claude --setup-debuggers using-a-debugger
+./install-skills.sh -n --claude --setup-debuggers using-a-debugger   # preview what setup would install
+```
 
 ### Hook registration (`--hooks`)
 
