@@ -1,5 +1,9 @@
 @echo off
 setlocal enabledelayedexpansion
+rem An ERRORLEVEL environment variable (inherited or set by a caller) shadows
+rem CMD's dynamic !errorlevel!, so every exit-status read below would see that
+rem fixed value instead of the real code. Clear it inside this setlocal scope.
+set "ERRORLEVEL="
 
 rem Install skills from this repo into one or more agent config dirs.
 rem Skill source repositories are authoritative; runtime destinations are generated

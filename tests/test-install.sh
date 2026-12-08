@@ -359,6 +359,29 @@ if command -v cmd.exe >/dev/null 2>&1; then
         *) fail ".bat: comparison failure was not reported" ;;
     esac
 
+    echo "[.bat] robocopy failure is reported despite an inherited ERRORLEVEL"
+    # A literal ERRORLEVEL environment variable shadows cmd's dynamic
+    # !errorlevel!, so every robocopy status read would see 0. A destination
+    # that is a file makes robocopy fail with exit 16 without retrying (a
+    # locked or denied file would retry for days), so the installer must exit
+    # nonzero and report neither "unchanged" nor "updated.".
+    HOME_COPY_FAIL="$WORK/home_copy_fail"
+    mkdir -p "$HOME_COPY_FAIL/.claude/skills"
+    printf '%s\n' "not a directory" > "$HOME_COPY_FAIL/.claude/skills/demoskill"
+    bat_copy_failure_out="$(env ERRORLEVEL=0 USERPROFILE="$(cygpath -w "$HOME_COPY_FAIL")" \
+        SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" -y --claude demoskill 2>&1)"
+    bat_copy_failure_rc=$?
+    if [ "$bat_copy_failure_rc" -ne 0 ]; then pass ".bat: copy failure with ERRORLEVEL=0 exits nonzero"; else fail ".bat: copy failure with ERRORLEVEL=0 exit $bat_copy_failure_rc"; fi
+    case "$bat_copy_failure_out" in
+        *"unchanged demoskill"* | *"updated."*) fail ".bat: copy failure with ERRORLEVEL=0 reported success" ;;
+        *) pass ".bat: copy failure with ERRORLEVEL=0 reports no success" ;;
+    esac
+    case "$bat_copy_failure_out" in
+        *"robocopy /L failed for demoskill"*) pass ".bat: copy failure with ERRORLEVEL=0 is diagnosed" ;;
+        *) fail ".bat: copy failure with ERRORLEVEL=0 was not diagnosed" ;;
+    esac
+
     echo "[.bat] Hermes install and read-only check"
     HOME_HERMES="$WORK/home_hermes"; mkdir -p "$HOME_HERMES"
     HOME_HERMES_WIN="$(cygpath -w "$HOME_HERMES")"
