@@ -51,6 +51,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Install uv (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh uv
       - name: Install locked test dependencies (uv.lock, offline on fleet CI)
         run: uv sync --locked
       - name: Validate every skill with agentskills
@@ -89,6 +92,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Install uv (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh uv
       - name: Install locked test dependencies (uv.lock, offline on fleet CI)
         run: uv sync --locked
       - name: Run full test suite with coverage
@@ -112,6 +118,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Install ruff at the pin (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh ruff
       - name: Require the baked ruff at the pin in ci/ruff-version
         shell: bash
         run: |
@@ -212,6 +221,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Put the baked Node on PATH
         run: bash ci/baked-toolchain.sh node
+      - name: Install ruff at the pin (GitHub-hosted runners only)
+        if: github.server_url == 'https://github.com'
+        run: bash ci/github-hosted-setup.sh ruff
       - name: Require the baked ruff at the pin in ci/ruff-version (so aislop's format pass matches CI's ruff job)
         shell: bash
         run: |
@@ -246,6 +258,17 @@ jobs:
           git -C "$RUNNER_TEMP/aislop" checkout "$AISLOP_FORK_COMMIT"
           # The fork pins its own pnpm in package.json "packageManager"; the
           # baked pnpm on PATH must be exactly that version.
+          if [[ "$GITHUB_SERVER_URL" == "https://github.com" ]]; then
+            # GitHub-hosted runners have no baked pnpm and no writable
+            # /var/cache/fleet; activate the fork's own pinned pnpm through
+            # corepack (bundled with the runner's Node) and use a temp store.
+            fork_pnpm="$(node -p 'require(process.argv[1]).packageManager' "$RUNNER_TEMP/aislop/package.json")"
+            corepack enable
+            corepack prepare "$fork_pnpm" --activate
+            PNPM_STORE_DIR="$RUNNER_TEMP/pnpm-store"
+            # Nested pnpm runs (the fork's prepare script) read this variable.
+            export npm_config_store_dir="$PNPM_STORE_DIR"
+          fi
           pnpm_spec="$(node -p 'require(process.argv[1]).packageManager' "$RUNNER_TEMP/aislop/package.json")"
           pnpm_on_path="pnpm@$(pnpm --version)"
           if [ "$pnpm_on_path" != "$pnpm_spec" ]; then
