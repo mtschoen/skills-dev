@@ -71,8 +71,11 @@ jobs:
     # on the default branch (status contract: pr-crew docs/coverage-gate.md).
     # ci/post-coverage-status.py is vendored from schoen/pr-crew's ci/ dir
     # (ruff-formatted and adapted to this repo's workflow outcome contract).
-    # The post step runs `if: always()` so a red suite reports state=error
-    # (gate reads 'unreadable') instead of leaving no status at all.
+    # The post step runs under `always()` on trusted runs so a red suite
+    # reports state=error (gate reads 'unreadable') instead of leaving no
+    # status at all. Fork PRs skip the status-post step because GitHub
+    # provides a read-only token, leaving the test and coverage result in the
+    # test step's log.
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # GitHub's default GITHUB_TOKEN is read-only, so posting a commit status
@@ -101,7 +104,7 @@ jobs:
         id: coverage
         run: uv run --no-sync pytest tests/ scripts/ ci/ --cov=scripts --cov=ci --cov-report=term-missing --cov-report=json:coverage.json
       - name: Post coverage status
-        if: always()
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         env:
           COVERAGE_STEP_OUTCOME: ${{ steps.coverage.outcome }}
           GITHUB_TOKEN: ${{ github.token }}

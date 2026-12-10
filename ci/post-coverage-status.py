@@ -16,8 +16,10 @@ Set COVERAGE_STEP_OUTCOME to the coverage step's outcome. Any non-success or
 measurement failure posts state=error (pr-crew then reads the gate as
 'unreadable', not silently missing) and still exits 0 so an `if: always()` step
 does not double-fail the job. Publication makes up to three attempts with a
-10-second timeout per request and short backoff. Permanent HTTP errors and
-transport failures that exhaust the retry budget still raise.
+10-second timeout per request and short backoff. HTTP 403 on a fork pull
+request (where GitHub provides a read-only token) is logged to stderr and exits
+0 without failing the job; HTTP 403 on trusted runs, all other permanent HTTP
+errors, and transport failures that exhaust the retry budget still raise.
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from contextlib import closing
 POST_TIMEOUT_SECONDS = 10
 POST_RETRY_DELAYS_SECONDS = (1, 2)
 RETRYABLE_HTTP_STATUS_CODES = (408, 429, 500, 502, 503, 504)
+PERMISSION_DENIED_HTTP_STATUS_CODE = 403
 
 
 def _percent_from_coverage_json(path: str) -> float:
@@ -143,6 +146,62 @@ def _post(state: str, description: str) -> None:
             time.sleep(delay)
 
 
+def _is_fork_pull_request() -> bool:
+    """Return True only when the Actions event payload proves a fork PR."""
+    if os.environ.get("GITHUB_EVENT_NAME") != "pull_request":
+        return False
+    event_path = os.environ.get("GITHUB_EVENT_PATH")
+    base_repository = os.environ.get("GITHUB_REPOSITORY")
+    if not event_path or not base_repository:
+        return False
+    try:
+        with open(event_path, encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    pull_request = payload.get("pull_request")
+    if not isinstance(pull_request, dict):
+        return False
+    head = pull_request.get("head")
+    if not isinstance(head, dict) or "repo" not in head:
+        return False
+    head_repo = head["repo"]
+    if head_repo is None:
+        return True
+    if not isinstance(head_repo, dict):
+        return False
+    head_full_name = head_repo.get("full_name")
+    if not isinstance(head_full_name, str) or not head_full_name:
+        return False
+    return head_full_name.casefold() != base_repository.casefold()
+
+
+def _is_fork_permission_denial(error: BaseException) -> bool:
+    return (
+        isinstance(error, urllib.error.HTTPError)
+        and error.code == PERMISSION_DENIED_HTTP_STATUS_CODE
+        and _is_fork_pull_request()
+    )
+
+
+def _publish(state: str, description: str) -> bool:
+    """Publish status, skipping HTTP 403 only on verified fork pull requests."""
+    try:
+        _post(state, description)
+    except urllib.error.HTTPError as error:
+        if not _is_fork_permission_denial(error):
+            raise
+        print(
+            f"skipping pr-crew/coverage status write on fork PR "
+            f"(HTTP {error.code}): {description}",
+            file=sys.stderr,
+        )
+        return False
+    return True
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--coverage-json", default="coverage.json")
@@ -153,7 +212,7 @@ def main(argv: list[str]) -> int:
         print(
             f"coverage step did not succeed: {coverage_step_outcome}", file=sys.stderr
         )
-        _post("error", "coverage step failed")
+        _publish("error", "coverage step failed")
         return 0
     try:
         if arguments.cobertura:
@@ -164,11 +223,12 @@ def main(argv: list[str]) -> int:
             raise ValueError(f"coverage percent out of range: {percent}")
     except Exception as error:  # measurement failed -> post error, exit 0
         print(f"coverage measurement failed: {error}", file=sys.stderr)
-        _post("error", "coverage measurement failed")
+        _publish("error", "coverage measurement failed")
         return 0
     percent = round(percent, 2)
-    _post("success", f"{percent}% line coverage")
-    print(f"posted pr-crew/coverage success: {percent}% line coverage")
+    description = f"{percent}% line coverage"
+    if _publish("success", description):
+        print(f"posted pr-crew/coverage success: {description}")
     return 0
 
 

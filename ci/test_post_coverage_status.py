@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 
 SCRIPT_PATH = Path(__file__).with_name("post-coverage-status.py")
 WORKFLOW_PATH = SCRIPT_PATH.parent.parent / ".github" / "workflows" / "lint.yml"
@@ -41,6 +42,8 @@ def coverage_status_module():
 @pytest.fixture
 def post_fakes(monkeypatch: pytest.MonkeyPatch, coverage_status_module):
     monkeypatch.delenv("GITHUB_API_URL", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     monkeypatch.setenv("GITHUB_SERVER_URL", "https://gitea.example.test")
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repository")
     monkeypatch.setenv("GITHUB_SHA", "abc123")
@@ -797,3 +800,345 @@ def test_coverage_configuration_omits_test_modules() -> None:
         "scripts/test_*.py",
         "ci/test_*.py",
     ]
+
+
+def _write_event_payload(tmp_path: Path, payload: object) -> Path:
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(payload))
+    return event_path
+
+
+@pytest.mark.parametrize(
+    ("event_name", "base_repo", "payload", "expected"),
+    [
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+            True,
+        ),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": None}}},
+            True,
+        ),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": "owner/repository"}}}},
+            False,
+        ),
+        (
+            "pull_request",
+            "Owner/Repository",
+            {"pull_request": {"head": {"repo": {"full_name": "owner/repository"}}}},
+            False,
+        ),
+        (
+            "push",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+            False,
+        ),
+        (
+            "workflow_dispatch",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+            False,
+        ),
+        (
+            None,
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+            False,
+        ),
+        (
+            "pull_request",
+            "",
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+            False,
+        ),
+        ("pull_request", "owner/repository", ["not-a-dict"], False),
+        ("pull_request", "owner/repository", {"pull_request": "not-a-dict"}, False),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": "not-a-dict"}},
+            False,
+        ),
+        ("pull_request", "owner/repository", {"pull_request": {"head": {}}}, False),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": "not-a-dict"}}},
+            False,
+        ),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": ""}}}},
+            False,
+        ),
+        (
+            "pull_request",
+            "owner/repository",
+            {"pull_request": {"head": {"repo": {"full_name": 123}}}},
+            False,
+        ),
+    ],
+    ids=[
+        "fork-pr",
+        "deleted-fork-pr",
+        "same-repo-exact",
+        "same-repo-case-variant",
+        "push-event",
+        "workflow-dispatch-event",
+        "unset-event",
+        "empty-base-repo",
+        "non-dict-payload",
+        "non-dict-pull-request",
+        "non-dict-head",
+        "missing-repo-key",
+        "non-dict-repo",
+        "empty-repo-full-name",
+        "non-str-repo-full-name",
+    ],
+)
+def test_is_fork_pull_request_decision_table(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    coverage_status_module,
+    event_name: str | None,
+    base_repo: str,
+    payload: object,
+    expected: bool,
+) -> None:
+    if event_name is None:
+        monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    else:
+        monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("GITHUB_REPOSITORY", base_repo)
+    event_path = _write_event_payload(tmp_path, payload)
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+
+    assert coverage_status_module._is_fork_pull_request() is expected
+
+
+@pytest.mark.parametrize(
+    "setup_mode",
+    ["missing-event-path", "missing-event-file", "invalid-json", "missing-base-repo"],
+)
+def test_is_fork_pull_request_fails_closed_on_missing_or_invalid_inputs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    coverage_status_module,
+    setup_mode: str,
+) -> None:
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repository")
+    if setup_mode == "missing-event-path":
+        monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
+    elif setup_mode == "missing-event-file":
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "does-not-exist.json"))
+    elif setup_mode == "invalid-json":
+        event_path = tmp_path / "broken.json"
+        event_path.write_text("{not valid json")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    elif setup_mode == "missing-base-repo":
+        monkeypatch.delenv("GITHUB_REPOSITORY", raising=False)
+        event_path = _write_event_payload(
+            tmp_path,
+            {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+        )
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+
+    assert coverage_status_module._is_fork_pull_request() is False
+
+
+@pytest.mark.parametrize(
+    (
+        "report_contents",
+        "coverage_step_outcome",
+        "expected_description",
+        "measurement_failure",
+    ),
+    [
+        (
+            json.dumps({"totals": {"percent_covered": 87.346}}),
+            "success",
+            "87.35% line coverage",
+            False,
+        ),
+        (None, "success", "coverage measurement failed", True),
+        (None, "failure", "coverage step failed", False),
+    ],
+    ids=["measured-success", "measurement-error", "failed-step"],
+)
+def test_main_skips_http_403_on_fork_pull_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post_fakes,
+    coverage_status_module,
+    capsys,
+    report_contents: str | None,
+    coverage_step_outcome: str,
+    expected_description: str,
+    measurement_failure: bool,
+) -> None:
+    urlopen, sleep = post_fakes
+    report_path = tmp_path / "coverage.json"
+    if report_contents is not None:
+        report_path.write_text(report_contents)
+    event_path = _write_event_payload(
+        tmp_path,
+        {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+    )
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("COVERAGE_STEP_OUTCOME", coverage_step_outcome)
+    urlopen.side_effect = urllib.error.HTTPError(
+        "https://api.github.com/repos/owner/repository/statuses/abc123",
+        403,
+        "Forbidden",
+        {},
+        mock.Mock(),
+    )
+
+    result = coverage_status_module.main(
+        ["post-coverage-status.py", "--coverage-json", str(report_path)]
+    )
+
+    assert result == 0
+    assert urlopen.call_count == 1
+    sleep.assert_not_called()
+    captured = capsys.readouterr()
+    assert "posted pr-crew/coverage success" not in captured.out
+    assert captured.out == ""
+    assert "403" in captured.err
+    assert expected_description in captured.err
+    assert ("coverage measurement failed:" in captured.err) is measurement_failure
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 422])
+def test_main_raises_non_403_permanent_http_errors_on_fork_pull_request(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post_fakes,
+    coverage_status_module,
+    status: int,
+) -> None:
+    urlopen, sleep = post_fakes
+    report_path = tmp_path / "coverage.json"
+    report_path.write_text(json.dumps({"totals": {"percent_covered": 87.346}}))
+    event_path = _write_event_payload(
+        tmp_path,
+        {"pull_request": {"head": {"repo": {"full_name": "forker/repository"}}}},
+    )
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("COVERAGE_STEP_OUTCOME", "success")
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/owner/repository/statuses/abc123",
+        status,
+        "permanent",
+        {},
+        mock.Mock(),
+    )
+    urlopen.side_effect = error
+
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        coverage_status_module.main(
+            ["post-coverage-status.py", "--coverage-json", str(report_path)]
+        )
+
+    assert caught.value is error
+    assert urlopen.call_count == 1
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("event_name", "event_mode"),
+    [
+        ("push", "none"),
+        ("workflow_dispatch", "none"),
+        ("pull_request", "same-repo"),
+        ("pull_request", "missing-event-path"),
+        ("pull_request", "invalid-event-json"),
+    ],
+    ids=[
+        "push",
+        "workflow-dispatch",
+        "same-repo-pr",
+        "pr-missing-event-path",
+        "pr-invalid-event-json",
+    ],
+)
+def test_main_raises_http_403_on_trusted_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    post_fakes,
+    coverage_status_module,
+    capsys,
+    event_name: str,
+    event_mode: str,
+) -> None:
+    urlopen, sleep = post_fakes
+    report_path = tmp_path / "coverage.json"
+    report_path.write_text(json.dumps({"totals": {"percent_covered": 87.346}}))
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event_name)
+    monkeypatch.setenv("COVERAGE_STEP_OUTCOME", "success")
+    if event_mode == "same-repo":
+        event_path = _write_event_payload(
+            tmp_path,
+            {"pull_request": {"head": {"repo": {"full_name": "owner/repository"}}}},
+        )
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    elif event_mode == "invalid-event-json":
+        event_path = tmp_path / "broken.json"
+        event_path.write_text("{broken")
+        monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    error = urllib.error.HTTPError(
+        "https://api.github.com/repos/owner/repository/statuses/abc123",
+        403,
+        "Forbidden",
+        {},
+        mock.Mock(),
+    )
+    urlopen.side_effect = error
+
+    with pytest.raises(urllib.error.HTTPError) as caught:
+        coverage_status_module.main(
+            ["post-coverage-status.py", "--coverage-json", str(report_path)]
+        )
+
+    assert caught.value is error
+    assert urlopen.call_count == 1
+    sleep.assert_not_called()
+    assert "posted pr-crew/coverage success" not in capsys.readouterr().out
+
+
+def test_workflow_gates_coverage_status_post_on_fork_pull_requests() -> None:
+    workflow = yaml.safe_load(WORKFLOW_PATH.read_text())
+    triggers = workflow.get(True, workflow.get("on"))
+    assert isinstance(triggers, dict)
+    assert "pull_request_target" not in triggers
+
+    coverage_job = workflow["jobs"]["coverage"]
+    assert coverage_job["permissions"] == {
+        "contents": "write",
+        "statuses": "write",
+    }
+
+    steps_by_name = {
+        step["name"]: step for step in coverage_job["steps"] if "name" in step
+    }
+    test_step = steps_by_name["Run full test suite with coverage"]
+    assert "if" not in test_step
+    assert "--cov-report=term-missing" in test_step["run"]
+
+    post_step = steps_by_name["Post coverage status"]
+    assert post_step["if"] == (
+        "always() && (github.event_name != 'pull_request' || "
+        "github.event.pull_request.head.repo.full_name == github.repository)"
+    )
