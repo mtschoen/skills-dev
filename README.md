@@ -94,6 +94,19 @@ Three skills in this umbrella (`project-lock`, `research-first`, `wrap`) plus `p
 
 Claude Code hooks are wired into `~/.claude/settings.json` (with automatic backup). For `project-lock`, the offer flow supports enforcement modes (`warn` recommended for initial setup, or `deny`). Decisions are recorded in `.hook-decisions.json` alongside installed skills. Harnesses without command hook contracts (Antigravity, Hermes) are reported as uncovered.
 
+### Fast read-only drift check
+
+For SessionStart hooks or quick checks where `install-skills.{sh,bat} --check` is too slow, run `scripts/check_skills_drift.py` directly (Python 3.12+ stdlib only):
+
+```bash
+python scripts/check_skills_drift.py                  # existing harness destinations, fail-open
+python scripts/check_skills_drift.py --claude --qwen  # specific harnesses
+python scripts/check_skills_drift.py --timeout 1.5    # cap wall-clock budget in seconds (default 2.0)
+python scripts/check_skills_drift.py --exit-code      # exit 1 on drift (0 on clean or fail-open)
+```
+
+It uses the same git-tracked allowlist, `.skillpack`, destination cache exclusions, and byte-exact comparison rules as `install-skills.{sh,bat}`. It is strictly read-only and fail-open: when mirrors are clean, or when an operational error or timeout occurs (missing checkout, missing `git`, permission error, expired budget), it prints nothing and exits `0`. When one or more installed skills differ from the checkout, it prints a single warning line naming the drifted count and harness and pointing to `install-skills`.
+
 ## Installer tests
 
 Run `bash tests/test-install.sh` from the repository root. The suite creates
