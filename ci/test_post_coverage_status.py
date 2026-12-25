@@ -8,7 +8,6 @@ import shutil
 import subprocess
 import sys
 import time
-import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,6 +15,11 @@ from unittest import mock
 
 import pytest
 import yaml
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 SCRIPT_PATH = Path(__file__).with_name("post-coverage-status.py")
 WORKFLOW_PATH = SCRIPT_PATH.parent.parent / ".github" / "workflows" / "lint.yml"

@@ -152,8 +152,9 @@ class TestHookDefinitions:
     def test_command_matches_hook_posix_path_in_command(self, tmp_path):
         defn = next(d for d in HOOK_DEFINITIONS if d.skill_name == "research-first")
         hook_path = tmp_path / "custom" / "prompt-reminder.sh"
+        posix_path = str(hook_path).replace("\\", "/")
         assert command_matches_hook(
-            f'bash "{str(hook_path).replace("\\", "/")}"',
+            f'bash "{posix_path}"',
             defn,
             hook_path,
         )

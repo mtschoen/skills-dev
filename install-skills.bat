@@ -62,6 +62,7 @@ set "DEST_COUNT=0"
 set "ABORT=0"
 set "FATAL=0"
 set "APPLY_FAILED=0"
+set "PYTHON_UNSUITABLE=0"
 
 rem Destination content to preserve across installs: generated junk created in
 rem the DEST by running installed scripts (Python caches). Excluding these from
@@ -152,6 +153,10 @@ if "!CHECK_MODE!"=="1" if "!DRIFT_FOUND!"=="1" (
     endlocal
     exit /b 1
 )
+if "!PYTHON_UNSUITABLE!"=="1" (
+    endlocal
+    exit /b 1
+)
 
 endlocal
 exit /b 0
@@ -176,14 +181,8 @@ if not exist "!setup_script!" (
     echo --setup-debuggers: skipped ^(!setup_script! not found^) 1>&2
     exit /b 0
 )
-set "PYBIN="
-where python >nul 2>nul && set "PYBIN=python"
-if not defined PYBIN ( where py >nul 2>nul && set "PYBIN=py" )
-if not defined PYBIN (
-    echo.
-    echo --setup-debuggers: skipped ^(no python/py on PATH^) 1>&2
-    exit /b 0
-)
+call :find_python --setup-debuggers
+if errorlevel 1 exit /b 0
 echo.
 echo running debugger dependency setup ^(!setup_script!^)
 if "!DRY_RUN!"=="1" (
@@ -206,14 +205,8 @@ if not exist "!hooks_script!" (
     echo --hooks: skipped ^(!hooks_script! not found^) 1>&2
     exit /b 0
 )
-set "PYBIN="
-where python >nul 2>nul && set "PYBIN=python"
-if not defined PYBIN ( where py >nul 2>nul && set "PYBIN=py" )
-if not defined PYBIN (
-    echo.
-    echo --hooks: skipped ^(no python/py on PATH^) 1>&2
-    exit /b 0
-)
+call :find_python --hooks
+if errorlevel 1 exit /b 0
 echo.
 set "HOOK_ARGS="
 if "!ASSUME_YES!"=="1" set "HOOK_ARGS=!HOOK_ARGS! -y"
@@ -236,6 +229,22 @@ if errorlevel 1 (
     )
 )
 exit /b 0
+
+:find_python
+rem Set PYBIN to the python/py on PATH if it is Python 3.9 or newer. Otherwise
+rem say why, labelled with the calling flag (%~1), and record the failure.
+set "PYBIN="
+where python >nul 2>nul && set "PYBIN=python"
+if not defined PYBIN ( where py >nul 2>nul && set "PYBIN=py" )
+set "PY_PROBLEM=no python/py is on PATH"
+if defined PYBIN (
+    set "PY_PROBLEM=!PYBIN! is older or does not run"
+    call "!PYBIN!" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && exit /b 0
+)
+echo.
+echo %~1: Python 3.9 or newer is required, but !PY_PROBLEM!; install it from python.org and re-run. 1>&2
+set "PYTHON_UNSUITABLE=1"
+exit /b 1
 
 :discover_skills
 rem Discover one-level and one-level-deep skill directories that contain SKILL.md.

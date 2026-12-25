@@ -12,14 +12,15 @@
 name = "skills-dev-umbrella"
 version = "0.0.0"
 description = "Umbrella-owned tooling for the skills-dev repository (not published)."
-requires-python = ">=3.12"
+requires-python = ">=3.9"
 dependencies = []
 
 [dependency-groups]
 # CI installs these with `uv sync --locked` (uv.lock); fleet runners are offline
 # for uv, so changing this group needs `local-ci cache fill --verify`.
+# skills-ref is development-only and has no release below Python 3.11.
 dev = [
-    "skills-ref==0.1.1",
+    "skills-ref==0.1.1; python_version >= '3.11'",
     "pytest==8.3.4",
     "pytest-cov==6.2.1",
     "pyyaml==6.0.3",

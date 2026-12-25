@@ -16,6 +16,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 
 import pytest
 
@@ -153,7 +154,8 @@ def make_writable_and_retry(func, path, _exc_info):
 
 def test_git_enumeration_failure_is_fatal(tmp_repo, tmp_path):
     skill = make_skill(tmp_repo, "broken")
-    shutil.rmtree(skill / ".git", onexc=make_writable_and_retry)
+    handler_keyword = "onexc" if sys.version_info >= (3, 12) else "onerror"
+    shutil.rmtree(skill / ".git", **{handler_keyword: make_writable_and_retry})
     (skill / ".git").write_text("gitdir: missing-git-directory\n")
     result = run_install_script(
         tmp_repo,
@@ -195,12 +197,13 @@ def test_comparison_infrastructure_failure_is_fatal(tmp_repo, tmp_path):
 
     invocation_path = shlex.quote(f"{fake_bin_path}/diff-invocations")
     fake_diff = fake_bin / "diff"
-    fake_diff.write_text(
-        "#!/usr/bin/env bash\n"
-        f"printf 'call\\n' >> {invocation_path}\n"
-        f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
-        "exit 2\n",
-        newline="\n",
+    fake_diff.write_bytes(
+        (
+            "#!/usr/bin/env bash\n"
+            f"printf 'call\\n' >> {invocation_path}\n"
+            f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
+            "exit 2\n"
+        ).encode()
     )
     fake_diff.chmod(fake_diff.stat().st_mode | stat.S_IXUSR)
 
@@ -607,16 +610,17 @@ class TestHermesDestination:
         invocations = fake_bin / "cygpath-invocations"
         invocation_path = shlex.quote(f"{fake_bin_path}/cygpath-invocations")
         fake_cygpath = fake_bin / "cygpath"
-        fake_cygpath.write_text(
-            "#!/usr/bin/env bash\n"
-            f"printf 'call\\n' >> {invocation_path}\n"
-            f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
-            'if [ "$1" = -u ]; then\n'
-            f"    printf '%s\\n' {shlex.quote(normalized_home_shell)}\n"
-            "else\n"
-            f'    {shlex.quote(real_cygpath_shell)} "$@"\n'
-            "fi\n",
-            newline="\n",
+        fake_cygpath.write_bytes(
+            (
+                "#!/usr/bin/env bash\n"
+                f"printf 'call\\n' >> {invocation_path}\n"
+                f"printf '%s\\n' \"$@\" >> {invocation_path}\n"
+                'if [ "$1" = -u ]; then\n'
+                f"    printf '%s\\n' {shlex.quote(normalized_home_shell)}\n"
+                "else\n"
+                f'    {shlex.quote(real_cygpath_shell)} "$@"\n'
+                "fi\n"
+            ).encode()
         )
         fake_cygpath.chmod(fake_cygpath.stat().st_mode | stat.S_IXUSR)
 
@@ -1029,3 +1033,57 @@ class TestHooksOption:
         )
         assert check_result.returncode == 1
         assert "unregistered" in check_result.stdout
+
+
+def make_debugger_and_hook_skill(repo_root):
+    make_skill(
+        repo_root,
+        "using-a-debugger",
+        files={
+            "SKILL.md": "# using-a-debugger\n",
+            "scripts/setup-debuggers.py": "# test probe\n",
+        },
+    )
+
+
+@pytest.mark.parametrize("flag", ["--setup-debuggers", "--hooks"])
+def test_python_older_than_floor_is_reported_and_not_run(tmp_repo, tmp_path, flag):
+    make_debugger_and_hook_skill(tmp_repo)
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    marker = tmp_path / "script-ran"
+    fake_python = fake_bin / "python3"
+    fake_python.write_text(
+        f"#!/usr/bin/env bash\n[ \"$1\" = -c ] && exit 1\ntouch '{marker}'\n"
+    )
+    fake_python.chmod(fake_python.stat().st_mode | stat.S_IXUSR)
+    env = home_with(tmp_path, ".claude")
+    env["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
+
+    result = run_install_script(tmp_repo, "-y", "--claude", flag, env_override=env)
+
+    assert result.returncode == 1
+    assert f"{flag}: Python 3.9 or newer is required, but " in result.stderr
+    assert "python3 is older or does not run" in result.stderr
+    assert not marker.exists()
+
+
+def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
+    make_debugger_and_hook_skill(tmp_repo)
+    tools = tmp_path / "tools-without-python"
+    tools.mkdir()
+    needed = "basename bash cat cp diff dirname find git ls mkdir mktemp rm rsync sed"
+    for name in needed.split():
+        found = shutil.which(name)
+        if found:
+            (tools / name).symlink_to(found)
+    env = home_with(tmp_path, ".claude")
+    env["PATH"] = str(tools)
+
+    result = run_install_script(tmp_repo, "-y", "--claude", "--hooks", env_override=env)
+
+    assert result.returncode == 1
+    assert (
+        "--hooks: Python 3.9 or newer is required, but no python3/python is on PATH"
+        in result.stderr
+    )

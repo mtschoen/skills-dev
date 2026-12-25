@@ -1,11 +1,16 @@
 import os
 import re
 import subprocess
-import tomllib
+import sys
 from pathlib import Path
 
 import pytest
 import yaml
+
+if sys.version_info >= (3, 11):
+    import tomllib
+else:
+    import tomli as tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 # Read from the pin file so an automated pin bump does not break this suite.
@@ -125,7 +130,7 @@ def test_dev_group_carries_the_ci_test_tools():
         "pytest-cov==6.2.1",
         "pytest==8.3.4",
         "pyyaml==6.0.3",
-        "skills-ref==0.1.1",
+        "skills-ref==0.1.1; python_version >= '3.11'",
     ]
     workflow = yaml.safe_load((ROOT / ".github/workflows/lint.yml").read_text())
     assert not any(

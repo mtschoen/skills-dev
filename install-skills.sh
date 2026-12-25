@@ -81,6 +81,7 @@ HOOKS_MODE=0
 PRUNE_HOOKS=0
 ABORT=0
 APPLY_FAILED=0
+PYTHON_UNSUITABLE=0
 SELECTED=()
 DESTINATIONS=()
 
@@ -459,6 +460,23 @@ discover_skills() {
     done
 }
 
+# Print the python3/python on PATH if it is Python 3.9 or newer. Otherwise say
+# why on stderr, labelled with the calling flag ($1), and return 1.
+find_python() {
+    local bin problem
+    bin="$(command -v python3 || command -v python || true)"
+    if [ -z "$bin" ]; then
+        problem="no python3/python is on PATH"
+    elif ! "$bin" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+        problem="$bin is older or does not run"
+    else
+        printf '%s\n' "$bin"
+        return 0
+    fi
+    echo "$1: Python 3.9 or newer is required, but $problem; install it (macOS: xcode-select --install) and re-run." >&2
+    return 1
+}
+
 found=0
 discover_skills
 for index in "${!SKILL_NAMES[@]}"; do
@@ -498,12 +516,10 @@ if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && [ "$ABORT" != 1 ] && 
         echo
         echo "--setup-debuggers: skipped ($setup_script not found)" >&2
     else
-        python_bin="$(command -v python3 || command -v python || true)"
-        if [ -z "$python_bin" ]; then
-            echo
-            echo "--setup-debuggers: skipped (no python3/python on PATH)" >&2
+        echo
+        if ! python_bin="$(find_python --setup-debuggers)"; then
+            PYTHON_UNSUITABLE=1
         else
-            echo
             echo "running debugger dependency setup ($setup_script)"
             setup_args=()
             [ "$DRY_RUN" = 1 ] && setup_args+=(--dry-run)
@@ -519,19 +535,16 @@ fi
 # research-first, wrap). Opt-in via --hooks / --prune-hooks.
 if [ "$HOOKS_MODE" = 1 ] || [ "$PRUNE_HOOKS" = 1 ]; then
     if [ "$ABORT" != 1 ] && [ "$APPLY_FAILED" != 1 ]; then
-        python_bin="$(command -v python3 || command -v python || true)"
         manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"
         if [ ! -f "$manage_hooks_script" ]; then
             manage_hooks_script="$SRC_ROOT/scripts/manage_hooks.py"
         fi
-        if [ -z "$python_bin" ]; then
-            echo
-            echo "--hooks: skipped (no python3/python on PATH)" >&2
-        elif [ ! -f "$manage_hooks_script" ]; then
-            echo
+        echo
+        if [ ! -f "$manage_hooks_script" ]; then
             echo "--hooks: skipped ($manage_hooks_script not found)" >&2
+        elif ! python_bin="$(find_python --hooks)"; then
+            PYTHON_UNSUITABLE=1
         else
-            echo
             hook_args=()
             [ "$ASSUME_YES" = 1 ] && hook_args+=(-y)
             [ "$DRY_RUN" = 1 ] && hook_args+=(-n)
@@ -570,5 +583,9 @@ if [ "$APPLY_FAILED" = 1 ]; then
 fi
 
 if [ "$CHECK_MODE" = 1 ] && [ "$DRIFT_FOUND" = 1 ]; then
+    exit 1
+fi
+
+if [ "$PYTHON_UNSUITABLE" = 1 ]; then
     exit 1
 fi

@@ -147,7 +147,7 @@ def test_workflow_gates_every_job_except_aislop_and_changes():
     assert "if" not in jobs["aislop"]
     assert "needs" not in jobs["changes"]
     gated = set(jobs) - {"aislop", "changes"}
-    assert len(gated) == 6
+    assert len(gated) == 7
     for name in gated:
         assert jobs[name]["needs"] == "changes", name
         assert jobs[name]["if"].startswith("!cancelled() && "), name

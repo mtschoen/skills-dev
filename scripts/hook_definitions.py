@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -207,7 +207,7 @@ def record_hook_decision(
     dry_run: bool = False,
 ) -> None:
     decisions = load_decisions(destination_root)
-    now_iso = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     entry: dict[str, Any] = {
         "decision": decision,
         "harness": harness,
