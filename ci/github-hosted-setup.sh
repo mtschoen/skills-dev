@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # The uv the fleet image carries; the installer script is versioned per release.
-uv_version=0.13.12
+uv_version=0.13.1
 : "${GITHUB_PATH:?}"
 
 script_directory="$(dirname "${BASH_SOURCE[0]}")"
