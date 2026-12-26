@@ -81,7 +81,6 @@ HOOKS_MODE=0
 PRUNE_HOOKS=0
 ABORT=0
 APPLY_FAILED=0
-PYTHON_UNSUITABLE=0
 SELECTED=()
 DESTINATIONS=()
 
@@ -460,25 +459,53 @@ discover_skills() {
     done
 }
 
-# Print the python3/python on PATH if it is Python 3.9 or newer. Otherwise say
-# why on stderr, labelled with the calling flag ($1), and return 1.
+# Print the first of python3 and python on PATH that is Python 3.9 or newer.
+# Otherwise say what was tried on stderr, labelled with the calling flag ($1),
+# and return 1.
 find_python() {
-    local bin problem
-    bin="$(command -v python3 || command -v python || true)"
-    if [ -z "$bin" ]; then
-        problem="no python3/python is on PATH"
-    elif ! "$bin" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
-        problem="$bin is older or does not run"
-    else
-        printf '%s\n' "$bin"
-        return 0
-    fi
+    local name bin tried="" problem
+    for name in python3 python; do
+        bin="$(command -v "$name" || true)"
+        [ -n "$bin" ] || continue
+        if "$bin" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+            printf '%s\n' "$bin"
+            return 0
+        fi
+        if [ -z "$tried" ]; then
+            tried="$bin"
+            problem="$bin is older or does not run"
+        else
+            problem="$tried and $bin are older or do not run"
+        fi
+    done
+    [ -n "$tried" ] || problem="no python3/python is on PATH"
     echo "$1: Python 3.9 or newer is required, but $problem; install it (macOS: xcode-select --install) and re-run." >&2
     return 1
 }
 
 found=0
 discover_skills
+
+setup_script="${USING_A_DEBUGGER_SRC:+$USING_A_DEBUGGER_SRC/scripts/setup-debuggers.py}"
+manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"
+if [ ! -f "$manage_hooks_script" ]; then
+    manage_hooks_script="$SRC_ROOT/scripts/manage_hooks.py"
+fi
+
+# Find Python before any skill is copied, so a run that cannot finish its
+# requested steps installs nothing. The conditions match the steps below.
+python_bin=""
+python_unsuitable=0
+if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && is_selected using-a-debugger && [ -f "$setup_script" ]; then
+    python_bin="$(find_python --setup-debuggers)" || python_unsuitable=1
+fi
+if { [ "$HOOKS_MODE" = 1 ] || [ "$PRUNE_HOOKS" = 1 ]; } && [ -f "$manage_hooks_script" ]; then
+    python_bin="$(find_python --hooks)" || python_unsuitable=1
+fi
+if [ "$python_unsuitable" = 1 ]; then
+    exit 1
+fi
+
 for index in "${!SKILL_NAMES[@]}"; do
     [ "$ABORT" = 1 ] && break
     name="${SKILL_NAMES[$index]}"
@@ -508,7 +535,6 @@ fi
 # regardless of how many destinations were written. Opt-in via --setup-debuggers so
 # a routine skill copy never triggers a system-package install.
 if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && [ "$ABORT" != 1 ] && [ "$APPLY_FAILED" != 1 ]; then
-    setup_script="${USING_A_DEBUGGER_SRC:+$USING_A_DEBUGGER_SRC/scripts/setup-debuggers.py}"
     if ! is_selected using-a-debugger; then
         echo
         echo "--setup-debuggers: skipped (using-a-debugger not in the selected skills)"
@@ -517,16 +543,12 @@ if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && [ "$ABORT" != 1 ] && 
         echo "--setup-debuggers: skipped ($setup_script not found)" >&2
     else
         echo
-        if ! python_bin="$(find_python --setup-debuggers)"; then
-            PYTHON_UNSUITABLE=1
-        else
-            echo "running debugger dependency setup ($setup_script)"
-            setup_args=()
-            [ "$DRY_RUN" = 1 ] && setup_args+=(--dry-run)
-            if ! "$python_bin" "$setup_script" "${setup_args[@]+"${setup_args[@]}"}"; then
-                echo "debugger dependency setup failed." >&2
-                APPLY_FAILED=1
-            fi
+        echo "running debugger dependency setup ($setup_script)"
+        setup_args=()
+        [ "$DRY_RUN" = 1 ] && setup_args+=(--dry-run)
+        if ! "$python_bin" "$setup_script" "${setup_args[@]+"${setup_args[@]}"}"; then
+            echo "debugger dependency setup failed." >&2
+            APPLY_FAILED=1
         fi
     fi
 fi
@@ -535,15 +557,9 @@ fi
 # research-first, wrap). Opt-in via --hooks / --prune-hooks.
 if [ "$HOOKS_MODE" = 1 ] || [ "$PRUNE_HOOKS" = 1 ]; then
     if [ "$ABORT" != 1 ] && [ "$APPLY_FAILED" != 1 ]; then
-        manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"
-        if [ ! -f "$manage_hooks_script" ]; then
-            manage_hooks_script="$SRC_ROOT/scripts/manage_hooks.py"
-        fi
         echo
         if [ ! -f "$manage_hooks_script" ]; then
             echo "--hooks: skipped ($manage_hooks_script not found)" >&2
-        elif ! python_bin="$(find_python --hooks)"; then
-            PYTHON_UNSUITABLE=1
         else
             hook_args=()
             [ "$ASSUME_YES" = 1 ] && hook_args+=(-y)
@@ -583,9 +599,5 @@ if [ "$APPLY_FAILED" = 1 ]; then
 fi
 
 if [ "$CHECK_MODE" = 1 ] && [ "$DRIFT_FOUND" = 1 ]; then
-    exit 1
-fi
-
-if [ "$PYTHON_UNSUITABLE" = 1 ]; then
     exit 1
 fi

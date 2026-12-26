@@ -117,6 +117,11 @@ set "SKILL_COUNT=0"
 set "FOUND=0"
 set "USING_A_DEBUGGER_SOURCE="
 call :discover_skills
+call :require_python
+if "!PYTHON_UNSUITABLE!"=="1" (
+    endlocal
+    exit /b 1
+)
 for /l %%I in (1,1,!SKILL_COUNT!) do (
     if "!ABORT!"=="1" if not "!FATAL!"=="1" exit /b 0
     call :maybe_install "!SKILL_NAME_%%I!" "!SKILL_PATH_%%I!"
@@ -153,23 +158,31 @@ if "!CHECK_MODE!"=="1" if "!DRIFT_FOUND!"=="1" (
     endlocal
     exit /b 1
 )
-if "!PYTHON_UNSUITABLE!"=="1" (
-    endlocal
-    exit /b 1
-)
-
 endlocal
+exit /b 0
+
+:require_python
+rem Find Python before any skill is copied, so a run that cannot finish its
+rem requested steps installs nothing. The conditions match the steps that run
+rem setup-debuggers.py and manage_hooks.py after the copy.
+set "setup_script="
+if defined USING_A_DEBUGGER_SOURCE set "setup_script=!USING_A_DEBUGGER_SOURCE!\scripts\setup-debuggers.py"
+set "hooks_script=%REPO_ROOT%\scripts\manage_hooks.py"
+if not exist "!hooks_script!" set "hooks_script=%SRC_ROOT%\scripts\manage_hooks.py"
+if "!SETUP_DEBUGGERS!"=="1" if "!CHECK_MODE!"=="0" if exist "!setup_script!" (
+    call :is_selected using-a-debugger
+    if not errorlevel 1 call :find_python --setup-debuggers
+)
+set "HOOKS_REQUESTED=0"
+if "!HOOKS_MODE!"=="1" set "HOOKS_REQUESTED=1"
+if "!PRUNE_HOOKS!"=="1" set "HOOKS_REQUESTED=1"
+if "!HOOKS_REQUESTED!"=="1" if exist "!hooks_script!" call :find_python --hooks
 exit /b 0
 
 :setup_debuggers
 rem Install the debuggers using-a-debugger drives. Deps are machine-global, so
 rem this runs once from the source tree regardless of destination count. Opt-in
 rem via --setup-debuggers so a routine skill copy never triggers an install.
-if not defined USING_A_DEBUGGER_SOURCE (
-    set "setup_script="
-) else (
-    set "setup_script=!USING_A_DEBUGGER_SOURCE!\scripts\setup-debuggers.py"
-)
 call :is_selected using-a-debugger
 if errorlevel 1 (
     echo.
@@ -181,8 +194,6 @@ if not exist "!setup_script!" (
     echo --setup-debuggers: skipped ^(!setup_script! not found^) 1>&2
     exit /b 0
 )
-call :find_python --setup-debuggers
-if errorlevel 1 exit /b 0
 echo.
 echo running debugger dependency setup ^(!setup_script!^)
 if "!DRY_RUN!"=="1" (
@@ -198,15 +209,11 @@ set "APPLY_FAILED=1"
 exit /b 0
 
 :manage_hooks
-set "hooks_script=%REPO_ROOT%\scripts\manage_hooks.py"
-if not exist "!hooks_script!" set "hooks_script=%SRC_ROOT%\scripts\manage_hooks.py"
 if not exist "!hooks_script!" (
     echo.
     echo --hooks: skipped ^(!hooks_script! not found^) 1>&2
     exit /b 0
 )
-call :find_python --hooks
-if errorlevel 1 exit /b 0
 echo.
 set "HOOK_ARGS="
 if "!ASSUME_YES!"=="1" set "HOOK_ARGS=!HOOK_ARGS! -y"
@@ -231,20 +238,33 @@ if errorlevel 1 (
 exit /b 0
 
 :find_python
-rem Set PYBIN to the python/py on PATH if it is Python 3.9 or newer. Otherwise
-rem say why, labelled with the calling flag (%~1), and record the failure.
+rem Set PYBIN to the first of python and py on PATH that is Python 3.9 or newer.
+rem Otherwise say what was tried, labelled with the calling flag (%~1), and
+rem record the failure.
 set "PYBIN="
-where python >nul 2>nul && set "PYBIN=python"
-if not defined PYBIN ( where py >nul 2>nul && set "PYBIN=py" )
+set "PY_TRIED="
 set "PY_PROBLEM=no python/py is on PATH"
-if defined PYBIN (
-    set "PY_PROBLEM=!PYBIN! is older or does not run"
-    call "!PYBIN!" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && exit /b 0
-)
+call :probe_python python
+if not defined PYBIN call :probe_python py
+if defined PYBIN exit /b 0
 echo.
 echo %~1: Python 3.9 or newer is required, but !PY_PROBLEM!; install it from python.org and re-run. 1>&2
 set "PYTHON_UNSUITABLE=1"
 exit /b 1
+
+:probe_python
+where %~1 >nul 2>nul || exit /b 0
+call "%~1" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && (
+    set "PYBIN=%~1"
+    exit /b 0
+)
+if defined PY_TRIED (
+    set "PY_PROBLEM=!PY_TRIED! and %~1 are older or do not run"
+) else (
+    set "PY_TRIED=%~1"
+    set "PY_PROBLEM=%~1 is older or does not run"
+)
+exit /b 0
 
 :discover_skills
 rem Discover one-level and one-level-deep skill directories that contain SKILL.md.

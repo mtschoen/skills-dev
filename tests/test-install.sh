@@ -470,8 +470,11 @@ if command -v cmd.exe >/dev/null 2>&1; then
     python_tools="$WORK/python_tools"; old_python="$WORK/old_python"
     mkdir -p "$python_tools" "$old_python"
     printf '%s\r\n' '@echo off' "\"$real_git_win\" %*" 'exit /b %errorlevel%' > "$python_tools/git.cmd"
-    # The stub fails the version probe (-c) and records any other use of it.
-    printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 1' 'echo ran>"%~dp0script-ran"' > "$old_python/python.bat"
+    # The stub fails the version probe (-c) and records any other use of it. The
+    # record path is spelled out: %~dp0 names the current directory, not the
+    # stub's, when cmd finds a batch file on PATH by a quoted name.
+    printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 1' \
+        "echo ran>\"$(cygpath -w "$old_python")\\script-ran\"" > "$old_python/python.bat"
     system32="$(cygpath -S)"
     assert_python_problem() {
         local label="$1" path="$2" problem="$3" status flag expected=""
@@ -494,6 +497,41 @@ if command -v cmd.exe >/dev/null 2>&1; then
     assert_python_problem ".bat: old Python" "$old_python:$python_tools:$system32" \
         "python is older or does not run"
     assert_absent ".bat: old Python runs no script" "$old_python/script-ran"
+
+    echo "[.bat] an unusable Python is reported before any skill is copied"
+    # Both candidates fail the probe, so this run without -n must stop first.
+    old_both="$WORK/old_both"; HOME_EARLY="$WORK/home_early"
+    mkdir -p "$old_both" "$HOME_EARLY"
+    cp "$old_python/python.bat" "$old_both/python.bat"
+    cp "$old_python/python.bat" "$old_both/py.bat"
+    HOME_EARLY_WIN="$(cygpath -w "$HOME_EARLY")"
+    PATH="$old_both:$python_tools:$system32" HOME="$HOME_EARLY" USERPROFILE="$HOME_EARLY_WIN" \
+        APPDATA="$HOME_EARLY_WIN" LOCALAPPDATA="$HOME_EARLY_WIN" HERMES_HOME="$HOME_EARLY_WIN" \
+        SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" \
+        -y --claude --hooks demoskill >/dev/null 2>"$WORK/python-stderr"
+    bat_early_rc=$?
+    if [ "$bat_early_rc" -eq 1 ]; then pass ".bat: unusable Python exits 1"; else fail ".bat: unusable Python exit $bat_early_rc"; fi
+    assert_absent ".bat: unusable Python copies no skill" "$HOME_EARLY/.claude"
+    expected="--hooks: Python 3.9 or newer is required, but python and py are older or do not run; install it from python.org and re-run."
+    if [ "$(sed 's/[[:space:]]*$//' "$WORK/python-stderr")" = "$expected" ]; then
+        pass ".bat: unusable Python names both candidates on one line"
+    else
+        fail ".bat: unusable Python stderr: $(cat "$WORK/python-stderr")"
+    fi
+
+    echo "[.bat] py is tried when python is unusable"
+    good_py="$WORK/good_py"; mkdir -p "$good_py"
+    printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 0' \
+        "echo %*>\"$(cygpath -w "$good_py")\\script-arguments\"" > "$good_py/py.bat"
+    PATH="$old_python:$good_py:$python_tools:$system32" HOME="$HOME_EARLY" USERPROFILE="$HOME_EARLY_WIN" \
+        APPDATA="$HOME_EARLY_WIN" LOCALAPPDATA="$HOME_EARLY_WIN" HERMES_HOME="$HOME_EARLY_WIN" \
+        SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" \
+        -n --claude --hooks demoskill >/dev/null 2>"$WORK/python-stderr"
+    bat_fallback_rc=$?
+    if [ "$bat_fallback_rc" -eq 0 ]; then pass ".bat: py fallback exits 0"; else fail ".bat: py fallback exit $bat_fallback_rc: $(cat "$WORK/python-stderr")"; fi
+    assert_contains ".bat: py runs the hook script" "$good_py/script-arguments" "manage_hooks.py"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi

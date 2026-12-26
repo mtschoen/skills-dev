@@ -1046,26 +1046,72 @@ def make_debugger_and_hook_skill(repo_root):
     )
 
 
-@pytest.mark.parametrize("flag", ["--setup-debuggers", "--hooks"])
-def test_python_older_than_floor_is_reported_and_not_run(tmp_repo, tmp_path, flag):
-    make_debugger_and_hook_skill(tmp_repo)
+def stub_python_environment(tmp_repo, tmp_path, stubs):
+    """Put python stubs ahead of PATH and point every profile variable at tmp_path.
+
+    `stubs` maps a command name to the body of its bash script. Returns the
+    environment override and the directory holding the stubs.
+    """
     fake_bin = tmp_path / "fake-bin"
     fake_bin.mkdir()
-    marker = tmp_path / "script-ran"
-    fake_python = fake_bin / "python3"
-    fake_python.write_text(
-        f"#!/usr/bin/env bash\n[ \"$1\" = -c ] && exit 1\ntouch '{marker}'\n"
-    )
-    fake_python.chmod(fake_python.stat().st_mode | stat.S_IXUSR)
+    for name, body in stubs.items():
+        stub = fake_bin / name
+        stub.write_bytes(f"#!/usr/bin/env bash\n{body}\n".encode())
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":
+        fake_bin_path = subprocess.run(
+            ["cygpath", "-u", str(fake_bin)], capture_output=True, check=True, text=True
+        ).stdout.strip()
+        shell_path = subprocess.run(
+            ["bash", "-lc", 'printf %s "$PATH"'],
+            capture_output=True,
+            check=True,
+            text=True,
+        ).stdout
+    else:
+        fake_bin_path = str(fake_bin)
+        shell_path = os.environ["PATH"]
     env = home_with(tmp_path, ".claude")
-    env["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
+    env["APPDATA"] = str(tmp_path / "appdata")
+    env["LOCALAPPDATA"] = str(tmp_path / "localappdata")
+    env["SKILLS_SRC_ROOT"] = tmp_repo.as_posix()
+    env["PATH"] = f"{fake_bin_path}:{shell_path}"
+    return env, fake_bin
+
+
+@pytest.mark.parametrize("flag", ["--setup-debuggers", "--hooks"])
+def test_python_older_than_floor_is_reported_before_any_copy(tmp_repo, tmp_path, flag):
+    make_debugger_and_hook_skill(tmp_repo)
+    marker = tmp_path / "script-ran"
+    old_python = f"[ \"$1\" = -c ] && exit 1\ntouch '{marker.as_posix()}'"
+    env, _ = stub_python_environment(
+        tmp_repo, tmp_path, {"python3": old_python, "python": old_python}
+    )
 
     result = run_install_script(tmp_repo, "-y", "--claude", flag, env_override=env)
 
     assert result.returncode == 1
-    assert f"{flag}: Python 3.9 or newer is required, but " in result.stderr
-    assert "python3 is older or does not run" in result.stderr
+    message = result.stderr.strip()
+    assert len(message.splitlines()) == 1
+    assert message.startswith(f"{flag}: Python 3.9 or newer is required, but ")
+    assert "/python3 and " in message
+    assert "/python are older or do not run" in message
     assert not marker.exists()
+    assert not (tmp_path / ".claude" / "skills").exists()
+
+
+def test_python_is_tried_when_python3_is_unsuitable(tmp_repo, tmp_path):
+    make_debugger_and_hook_skill(tmp_repo)
+    good_python = '[ "$1" = -c ] && exit 0\nprintf "stub python ran %s\\n" "$*"'
+    env, _ = stub_python_environment(
+        tmp_repo, tmp_path, {"python3": "exit 1", "python": good_python}
+    )
+
+    result = run_install_script(tmp_repo, "-n", "--claude", "--hooks", env_override=env)
+
+    assert result.returncode == 0
+    assert "stub python ran " in result.stdout
+    assert "manage_hooks.py" in result.stdout
 
 
 def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
