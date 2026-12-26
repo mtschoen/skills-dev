@@ -43,6 +43,11 @@ rem dir. Pass explicit --agents/--claude/--gemini/--hermes/--qwen/--all to creat
 rem OpenCode shares %USERPROFILE%\.agents\skills natively, so it needs no duplicate mirror.
 rem
 rem Test seam: set SKILLS_SRC_ROOT to override the source dir scanned.
+rem
+rem `call` parses its line a second time, which expands a %%NAME%% and doubles a
+rem ^^ written out on it. Paths and skill names therefore reach subroutines as the
+rem name of a variable, read there as !%%~1!, and reach external commands as
+rem %%%%variable%%%%.
 
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
@@ -73,6 +78,12 @@ rem write generated output OUTSIDE the install tree (e.g. cost-estimator uses
 rem ~/.claude/cost-estimator/), so reports\ no longer needs preserving here.
 set "ROBO_EXCL=/XD __pycache__ .pytest_cache /XF *.pyc *.pyo"
 
+set "AGENTS_SKILLS=%USERPROFILE%\.agents\skills"
+set "CLAUDE_SKILLS=%USERPROFILE%\.claude\skills"
+set "GEMINI_SKILLS=%USERPROFILE%\.gemini\config\skills"
+set "QWEN_SKILLS=%USERPROFILE%\.qwen\skills"
+set "DEBUGGER_SKILL_NAME=using-a-debugger"
+
 :parse_args
 if "%~1"=="" goto parse_done
 if /i "%~1"=="-y"         (set "ASSUME_YES=1" & shift & goto parse_args)
@@ -80,11 +91,11 @@ if /i "%~1"=="--yes"      (set "ASSUME_YES=1" & shift & goto parse_args)
 if /i "%~1"=="-n"         (set "DRY_RUN=1"    & shift & goto parse_args)
 if /i "%~1"=="--dry-run"  (set "DRY_RUN=1"    & shift & goto parse_args)
 if /i "%~1"=="--check"    (set "CHECK_MODE=1" & set "DRY_RUN=1" & set "ASSUME_YES=1" & shift & goto parse_args)
-if /i "%~1"=="--agents"   (call :add_dest agents "%USERPROFILE%\.agents\skills" & shift & goto parse_args)
-if /i "%~1"=="--claude"   (call :add_dest claude "%USERPROFILE%\.claude\skills" & shift & goto parse_args)
-if /i "%~1"=="--gemini"   (call :add_dest gemini "%USERPROFILE%\.gemini\config\skills" & shift & goto parse_args)
-if /i "%~1"=="--hermes"   (call :set_hermes_home & call :add_dest hermes "!HERMES_SKILLS!" & shift & goto parse_args)
-if /i "%~1"=="--qwen"     (call :add_dest qwen "%USERPROFILE%\.qwen\skills" & shift & goto parse_args)
+if /i "%~1"=="--agents"   (call :add_dest agents AGENTS_SKILLS & shift & goto parse_args)
+if /i "%~1"=="--claude"   (call :add_dest claude CLAUDE_SKILLS & shift & goto parse_args)
+if /i "%~1"=="--gemini"   (call :add_dest gemini GEMINI_SKILLS & shift & goto parse_args)
+if /i "%~1"=="--hermes"   (call :set_hermes_home & call :add_dest hermes HERMES_SKILLS & shift & goto parse_args)
+if /i "%~1"=="--qwen"     (call :add_dest qwen QWEN_SKILLS & shift & goto parse_args)
 if /i "%~1"=="--all"      (call :add_all_dests & shift & goto parse_args)
 if /i "%~1"=="--setup-debuggers" (set "SETUP_DEBUGGERS=1" & shift & goto parse_args)
 if /i "%~1"=="--hooks"        (set "HOOKS_MODE=1" & shift & goto parse_args)
@@ -124,7 +135,7 @@ if "!PYTHON_UNSUITABLE!"=="1" (
 )
 for /l %%I in (1,1,!SKILL_COUNT!) do (
     if "!ABORT!"=="1" if not "!FATAL!"=="1" exit /b 0
-    call :maybe_install "!SKILL_NAME_%%I!" "!SKILL_PATH_%%I!"
+    call :maybe_install SKILL_NAME_%%I SKILL_PATH_%%I
     set /a FOUND+=1
 )
 
@@ -170,7 +181,7 @@ if defined USING_A_DEBUGGER_SOURCE set "setup_script=!USING_A_DEBUGGER_SOURCE!\s
 set "hooks_script=%REPO_ROOT%\scripts\manage_hooks.py"
 if not exist "!hooks_script!" set "hooks_script=%SRC_ROOT%\scripts\manage_hooks.py"
 if "!SETUP_DEBUGGERS!"=="1" if "!CHECK_MODE!"=="0" if exist "!setup_script!" (
-    call :is_selected using-a-debugger
+    call :is_selected DEBUGGER_SKILL_NAME
     if not errorlevel 1 call :find_python --setup-debuggers
 )
 set "HOOKS_REQUESTED=0"
@@ -183,7 +194,7 @@ exit /b 0
 rem Install the debuggers using-a-debugger drives. Deps are machine-global, so
 rem this runs once from the source tree regardless of destination count. Opt-in
 rem via --setup-debuggers so a routine skill copy never triggers an install.
-call :is_selected using-a-debugger
+call :is_selected DEBUGGER_SKILL_NAME
 if errorlevel 1 (
     echo.
     echo --setup-debuggers: skipped ^(using-a-debugger not in the selected skills^)
@@ -231,7 +242,7 @@ for /l %%I in (1,1,%DEST_COUNT%) do (
     if /i "!DEST_%%I_NAME!"=="agents" set "HOOK_ARGS=!HOOK_ARGS! --agents"
 )
 if defined SELECTED set "HOOK_ARGS=!HOOK_ARGS! !SELECTED!"
-call !PYBIN! "%%hooks_script%%" !HOOK_ARGS!
+call !PYBIN! "%%hooks_script%%" %%HOOK_ARGS%%
 if errorlevel 1 (
     if "!CHECK_MODE!"=="1" (
         set "DRIFT_FOUND=1"
@@ -278,12 +289,14 @@ for /d %%D in ("%SRC_ROOT%\*") do (
     set "top_src=%%~fD"
     if not "!ABORT!"=="1" if not "!FATAL!"=="1" (
         if exist "!top_src!\SKILL.md" (
-            call :add_discovered_skill "!top_name!" "!top_src!"
+            call :add_discovered_skill top_name top_src
         ) else (
             for /d %%C in ("%%~fD\*") do (
                 if not "!ABORT!"=="1" if not "!FATAL!"=="1" (
                     if exist "%%~fC\SKILL.md" (
-                        call :add_discovered_skill "%%~nxC" "%%~fC"
+                        set "child_name=%%~nxC"
+                        set "child_src=%%~fC"
+                        call :add_discovered_skill child_name child_src
                     )
                 )
             )
@@ -293,31 +306,35 @@ for /d %%D in ("%SRC_ROOT%\*") do (
 exit /b 0
 
 :add_discovered_skill
+set "added_name=!%~1!"
+set "added_source=!%~2!"
 for /l %%I in (1,1,!SKILL_COUNT!) do (
-    if /i "!SKILL_NAME_%%I!"=="%~1" exit /b 0
+    if /i "!SKILL_NAME_%%I!"=="!added_name!" exit /b 0
 )
 set /a SKILL_COUNT+=1
-set "SKILL_NAME_!SKILL_COUNT!=%~1"
-set "SKILL_PATH_!SKILL_COUNT!=%~2"
-if /i "%~1"=="using-a-debugger" set "USING_A_DEBUGGER_SOURCE=%~2"
+set "SKILL_NAME_!SKILL_COUNT!=!added_name!"
+set "SKILL_PATH_!SKILL_COUNT!=!added_source!"
+if /i "!added_name!"=="using-a-debugger" set "USING_A_DEBUGGER_SOURCE=!added_source!"
 exit /b 0
 
 :add_dest
+rem %~1 = agent name; %~2 = name of the variable holding its skills dir
+set "added_destination=!%~2!"
 for /l %%I in (1,1,%DEST_COUNT%) do (
-    if /i "!DEST_%%I_NAME!"=="%~1" if /i "!DEST_%%I_PATH!"=="%~2" exit /b 0
+    if /i "!DEST_%%I_NAME!"=="%~1" if /i "!DEST_%%I_PATH!"=="!added_destination!" exit /b 0
 )
 set /a DEST_COUNT+=1
 set "DEST_%DEST_COUNT%_NAME=%~1"
-set "DEST_%DEST_COUNT%_PATH=%~2"
+set "DEST_%DEST_COUNT%_PATH=!added_destination!"
 exit /b 0
 
 :add_all_dests
-call :maybe_add_one agents "%USERPROFILE%\.agents\skills"
-call :maybe_add_one claude "%USERPROFILE%\.claude\skills"
-call :maybe_add_one gemini "%USERPROFILE%\.gemini\config\skills"
+call :maybe_add_one agents AGENTS_SKILLS
+call :maybe_add_one claude CLAUDE_SKILLS
+call :maybe_add_one gemini GEMINI_SKILLS
 call :set_hermes_home
-call :maybe_add_one hermes "!HERMES_SKILLS!"
-call :maybe_add_one qwen "%USERPROFILE%\.qwen\skills"
+call :maybe_add_one hermes HERMES_SKILLS
+call :maybe_add_one qwen QWEN_SKILLS
 exit /b 0
 
 :set_hermes_home
@@ -335,42 +352,47 @@ rem In default mode (no explicit flag), skip a destination whose parent harness
 rem dir (e.g. %USERPROFILE%\.gemini) is absent, so unused harnesses get no
 rem phantom skills dir. Explicit flags reach :add_dest directly and create.
 if "!DEFAULT_MODE!"=="1" (
-    call :parent_dir "%~2" _PARENT
+    call :parent_dir %~2 _PARENT
     if not exist "!_PARENT!\" (
         echo skip %~1 ^(harness dir !_PARENT! not present; pass --%~1 or --all to create^)
         exit /b 0
     )
 )
-call :add_dest %~1 "%~2"
+call :add_dest %~1 %~2
 exit /b 0
 
 :parent_dir
-rem %~1 = full path; sets the variable named by %~2 to its parent dir (no trailing slash)
-for %%P in ("%~1") do set "_pd=%%~dpP"
+rem %~1 = name of the variable holding a full path; sets the variable named by
+rem %~2 to its parent dir (no trailing slash)
+for %%P in ("!%~1!") do set "_pd=%%~dpP"
 if "!_pd:~-1!"=="\" set "_pd=!_pd:~0,-1!"
 set "%~2=!_pd!"
 exit /b 0
 
 :maybe_install
-call :is_selected "%~1"
+rem %~1 and %~2 = names of the variables holding the skill's name and source dir
+set "install_name=!%~1!"
+set "install_source=!%~2!"
+call :is_selected install_name
 if errorlevel 1 exit /b 0
 for /l %%I in (1,1,%DEST_COUNT%) do (
-    if not "!ABORT!"=="1" if not "!FATAL!"=="1" call :install_skill "%~1" "%~2" "!DEST_%%I_NAME!" "!DEST_%%I_PATH!"
+    if not "!ABORT!"=="1" if not "!FATAL!"=="1" call :install_skill install_name install_source DEST_%%I_NAME DEST_%%I_PATH
 )
 exit /b 0
 
 :is_selected
+rem %~1 = name of the variable holding the skill name
 if "!SELECTED!"=="" exit /b 0
 for %%S in (!SELECTED!) do (
-    if /i "%%~S"=="%~1" exit /b 0
+    if /i "%%~S"=="!%~1!" exit /b 0
 )
 exit /b 1
 
 :install_skill
-set "n=%~1"
-set "src=%~2"
-set "agent=%~3"
-set "dest_root=%~4"
+set "n=!%~1!"
+set "src=!%~2!"
+set "agent=!%~3!"
+set "dest_root=!%~4!"
 
 if not exist "!src!\SKILL.md" (
     echo skip !n! ^(no SKILL.md^)
@@ -381,7 +403,7 @@ set "dest=!dest_root!\!n!"
 set "staging=%TEMP%\skillinst-!agent!-!n!-%RANDOM%%RANDOM%"
 if exist "!staging!" rmdir /s /q "!staging!"
 mkdir "!staging!"
-call :build_staging "!src!" "!staging!"
+call :build_staging src staging
 if errorlevel 1 (
     echo staging failed for !n! ^(!agent!^); destination was not changed. 1>&2
     if exist "!staging!" rmdir /s /q "!staging!"
@@ -424,7 +446,10 @@ set "COMPARE_FOUND=0"
 set "COMPARE_FAILED=0"
 set /a "ROBO_EXTRA=rc & 2"
 del "!preview!" 2>nul
-for /f "usebackq delims=" %%L in ("!tmpout!") do call :fmt_line "!staging!" "!dest!" "%%L" >> "!preview!"
+for /f "usebackq delims=" %%L in ("!tmpout!") do (
+    set "raw_line=%%L"
+    call :fmt_line staging dest raw_line >> "!preview!"
+)
 del "!tmpout!" 2>nul
 if not "!ROBO_EXTRA!"=="0" set "COMPARE_FOUND=1"
 
@@ -456,7 +481,8 @@ if "!DRY_RUN!"=="1" (
     exit /b 0
 )
 
-call :confirm "overwrite !dest!?"
+set "confirm_question=overwrite !dest!?"
+call :confirm confirm_question
 if errorlevel 1 (
     echo   skipped.
     rmdir /s /q "!staging!"
@@ -475,7 +501,8 @@ echo   updated.
 exit /b 0
 
 :fmt_line
-rem %1=staging dir, %2=dest dir, %3=one raw robocopy /L line. Emit a
+rem %1, %2, %3 = names of the variables holding the staging dir, the dest dir
+rem and one raw robocopy /L line. Emit a
 rem git-status-style line (+ new / ~ changed / - removed) with the absolute
 rem prefix stripped to a skill-relative path. Robocopy /FP prints the staging
 rem (TEMP) path for source-side classes and the dest path for *EXTRA File
@@ -483,9 +510,9 @@ rem (dest-only -> would be removed by /MIR). Stripping the prefix keeps the
 rem TEMP staging dir out of the user-facing preview.
 rem Robocopy classifies files by metadata, so verify source-side candidates by
 rem byte-exact content before reporting them, matching the shell installer.
-set "_st=%~1"
-set "_de=%~2"
-set "_ln=%~3"
+set "_st=!%~1!"
+set "_de=!%~2!"
+set "_ln=!%~3!"
 set "_rel="
 set "_sym="
 set "_note="
@@ -503,7 +530,9 @@ if not "!_after!"=="!_ln!" (
         rem `call` because git may resolve to a git.cmd shim, and a batch file
         rem invoking another batch file without `call` transfers control away
         rem and never returns - this script would exit mid-run.
-        call git -c core.autocrlf=false diff --no-index --quiet --no-ext-diff --no-textconv -- "!_st!\!_rel!" "!_de!\!_rel!" >nul 2>nul
+        set "_staged_file=!_st!\!_rel!"
+        set "_dest_file=!_de!\!_rel!"
+        call git -c core.autocrlf=false diff --no-index --quiet --no-ext-diff --no-textconv -- "%%_staged_file%%" "%%_dest_file%%" >nul 2>nul
         set "_compare_rc=!errorlevel!"
         if "!_compare_rc!"=="0" exit /b 0
         if not "!_compare_rc!"=="1" (
@@ -524,8 +553,8 @@ if defined _rel (
 exit /b 0
 
 :build_staging
-set "bs_src=%~1"
-set "bs_staging=%~2"
+set "bs_src=!%~1!"
+set "bs_staging=!%~2!"
 set "bs_listing=!bs_staging!\.tracked-files.txt"
 rem include set = baseline + .skillpack extras (space-delimited, trimmed)
 set "INCLSET=%BASELINE%"
@@ -540,7 +569,7 @@ if exist "!bs_src!\.skillpack" (
 rem Capture enumeration first: for /f does not expose the command's exit code.
 rem `call` guards the same git.cmd-shim control transfer described above; without
 rem it a shim would end this script before the exit-code check below ever runs.
-call git -C "!bs_src!" ls-files > "!bs_listing!"
+call git -C "%%bs_src%%" ls-files > "!bs_listing!"
 set "bs_rc=!errorlevel!"
 if not "!bs_rc!"=="0" (
     echo git ls-files failed for !bs_src! ^(exit !bs_rc!^) 1>&2
@@ -568,7 +597,7 @@ exit /b 0
 :confirm
 if "!ASSUME_YES!"=="1" exit /b 0
 set "reply=__NOPROMPT__"
-set /p "reply=%~1 [y/N/q=quit] "
+set /p "reply=!%~1! [y/N/q=quit] "
 if "!reply!"=="__NOPROMPT__" (
     echo   ^(no tty; skipping. re-run with -y to overwrite.^) 1>&2
     exit /b 1

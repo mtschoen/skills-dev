@@ -625,6 +625,59 @@ if command -v cmd.exe >/dev/null 2>&1; then
         fail ".bat: script path: $(cat "$echo_shim/scripts" 2>/dev/null) (expected $expected)"
     fi
     assert_absent ".bat: echo shim runs write no profile" "$HOME_SHIM/.claude"
+
+    echo "[.bat] folders holding %OS% and ^ are read as written"
+    # `call` parses its line a second time, so a path written out on that line
+    # has %NAME% expanded and ^ doubled. The source folder, one skill folder
+    # name and the profile folder all hold both.
+    odd_source="$WORK/source^%OS%"; HOME_ODD="$WORK/home^%OS%"; odd_name="name^%OS%"
+    mkdir -p "$odd_source/family" "$HOME_ODD"
+    cp -a "$SRC2/demoskill" "$odd_source/demoskill"
+    cp -a "$SRC2/demoskill" "$odd_source/family/$odd_name"
+    HOME_ODD_WIN="$(cygpath -wl "$HOME_ODD")"
+    run_with_odd_folders() {
+        HOME="$HOME_ODD" USERPROFILE="$HOME_ODD_WIN" APPDATA="$HOME_ODD_WIN" \
+            LOCALAPPDATA="$HOME_ODD_WIN" HERMES_HOME="$HOME_ODD_WIN" \
+            SKILLS_SRC_ROOT="$(cygpath -wl "$odd_source")" MSYS_NO_PATHCONV=1 \
+            cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" "$@" 2>&1
+    }
+    odd_skills="$HOME_ODD/.claude/skills"
+    odd_out="$(run_with_odd_folders -n --claude)"
+    odd_rc=$?
+    if [ "$odd_rc" -eq 0 ]; then pass ".bat: odd folders dry run exits 0"; else fail ".bat: odd folders dry run exit $odd_rc: $odd_out"; fi
+    for skill in demoskill "$odd_name"; do
+        expected="install $skill -> $HOME_ODD_WIN\\.claude\\skills\\$skill (claude)"
+        if grep -qxF -- "$expected" <<< "${odd_out//$'\r'/}"; then
+            pass ".bat: odd folders dry run finds $skill"
+        else
+            fail ".bat: odd folders dry run missed $skill: $odd_out (expected $expected)"
+        fi
+    done
+    assert_absent ".bat: odd folders dry run writes nothing" "$odd_skills"
+    odd_out="$(run_with_odd_folders -y --claude)"
+    odd_rc=$?
+    if [ "$odd_rc" -eq 0 ]; then pass ".bat: odd folders install exits 0"; else fail ".bat: odd folders install exit $odd_rc: $odd_out"; fi
+    assert_tree_matches ".bat: odd source folder installs scripts" \
+        "$odd_source/demoskill/scripts/run.py" "$odd_skills/demoskill/scripts/run.py"
+    assert_tree_matches ".bat: odd skill name installs its skill file" \
+        "$odd_source/family/$odd_name/SKILL.md" "$odd_skills/$odd_name/SKILL.md"
+
+    echo "[.bat] an update keeps %OS% and ^ through the preview and the prompt"
+    printf '%s\n' "ODD-DRIFT" >> "$odd_source/family/$odd_name/SKILL.md"
+    printf '%s\n' "stale" > "$odd_skills/$odd_name/references/stale.md"
+    odd_out="$(printf 'y\r\n' | run_with_odd_folders --claude)"
+    odd_rc=$?
+    if [ "$odd_rc" -eq 0 ]; then pass ".bat: odd folders update exits 0"; else fail ".bat: odd folders update exit $odd_rc: $odd_out"; fi
+    for expected in "~ SKILL.md (changed)" "- references\\stale.md (removed, no longer shipped)" \
+        "overwrite $HOME_ODD_WIN\\.claude\\skills\\$odd_name? [y/N/q=quit]" "updated."; do
+        if grep -qF -- "$expected" <<< "$odd_out"; then
+            pass ".bat: odd folders update prints $expected"
+        else
+            fail ".bat: odd folders update lacks $expected: $odd_out"
+        fi
+    done
+    assert_tree_matches ".bat: odd folders update replaces stale bytes" \
+        "$odd_source/family/$odd_name/SKILL.md" "$odd_skills/$odd_name/SKILL.md"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi

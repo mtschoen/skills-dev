@@ -76,7 +76,7 @@ By default the installer copies skill **files** only - it does not install any e
 
 The one exception is opt-in. Passing `--setup-debuggers` (both `install-skills.sh` and `install-skills.bat`) runs `using-a-debugger`'s `scripts/setup-debuggers.py` once after the copy, which detects the debuggers that skill drives (netcoredbg, gdb, lldb, cdb, gated by platform) and attempts to install missing ones where supported; it is idempotent. Where automatic installation is unsupported, it prints manual follow-up without failing. This step can download and install external tools. It runs only when `using-a-debugger` is among the skills being installed (all skills are, when none are named), is skipped under `--check` and after a failed install, and passes `--dry-run` through to the script under `-n`. A failing setup script makes the installer exit nonzero. `--setup-debuggers`, `--hooks` and `--prune-hooks` need Python 3.9 or newer on `PATH` (the stock macOS `python3` is enough); without it the installer says so and exits nonzero before copying any skill.
 
-On Windows, keep the checkout (or `SKILLS_SRC_ROOT`) in a folder whose path has no `%` or `^`: `install-skills.bat` changes such characters in the paths of the skills it finds, so it cannot install them.
+On Windows, keep the checkout (or `SKILLS_SRC_ROOT`), the skill folder names and your user profile free of `!`: `install-skills.bat` drops that character from paths, so it misses such skills or installs into a differently named folder.
 
 ```bash
 ./install-skills.sh -y --claude --setup-debuggers using-a-debugger
