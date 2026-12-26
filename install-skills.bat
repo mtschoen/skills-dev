@@ -196,10 +196,14 @@ if not exist "!setup_script!" (
 )
 echo.
 echo running debugger dependency setup ^(!setup_script!^)
+rem PYBIN is python or py and stays unquoted: a batch shim found on PATH by a
+rem quoted name takes the current directory for %%~dp0. The script path is named
+rem as %%%%variable%%%% so that `call`, which parses its line a second time, does
+rem not expand a %% or double a ^^ inside the path.
 if "!DRY_RUN!"=="1" (
-    call "!PYBIN!" "!setup_script!" --dry-run || call :debugger_setup_failed
+    call !PYBIN! "%%setup_script%%" --dry-run || call :debugger_setup_failed
 ) else (
-    call "!PYBIN!" "!setup_script!" || call :debugger_setup_failed
+    call !PYBIN! "%%setup_script%%" || call :debugger_setup_failed
 )
 exit /b 0
 
@@ -227,7 +231,7 @@ for /l %%I in (1,1,%DEST_COUNT%) do (
     if /i "!DEST_%%I_NAME!"=="agents" set "HOOK_ARGS=!HOOK_ARGS! --agents"
 )
 if defined SELECTED set "HOOK_ARGS=!HOOK_ARGS! !SELECTED!"
-call "!PYBIN!" "!hooks_script!" !HOOK_ARGS!
+call !PYBIN! "%%hooks_script%%" !HOOK_ARGS!
 if errorlevel 1 (
     if "!CHECK_MODE!"=="1" (
         set "DRIFT_FOUND=1"
@@ -254,7 +258,7 @@ exit /b 1
 
 :probe_python
 where %~1 >nul 2>nul || exit /b 0
-call "%~1" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && (
+call %~1 -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && (
     set "PYBIN=%~1"
     exit /b 0
 )

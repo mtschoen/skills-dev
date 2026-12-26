@@ -470,9 +470,7 @@ if command -v cmd.exe >/dev/null 2>&1; then
     python_tools="$WORK/python_tools"; old_python="$WORK/old_python"
     mkdir -p "$python_tools" "$old_python"
     printf '%s\r\n' '@echo off' "\"$real_git_win\" %*" 'exit /b %errorlevel%' > "$python_tools/git.cmd"
-    # The stub fails the version probe (-c) and records any other use of it. The
-    # record path is spelled out: %~dp0 names the current directory, not the
-    # stub's, when cmd finds a batch file on PATH by a quoted name.
+    # The stub fails the version probe (-c) and records any other use of it.
     printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 1' \
         "echo ran>\"$(cygpath -w "$old_python")\\script-ran\"" > "$old_python/python.bat"
     system32="$(cygpath -S)"
@@ -582,6 +580,51 @@ if command -v cmd.exe >/dev/null 2>&1; then
     assert_invocations ".bat: check mode runs the failing shim" "$failing_shim" 1
     if [ "$shim_rc" -eq 1 ]; then pass ".bat: hook drift from a shim exits 1"; else fail ".bat: hook drift from a shim exit $shim_rc"; fi
     assert_absent ".bat: shim runs write no profile" "$HOME_SHIM/.claude"
+
+    echo "[.bat] Python gets its own folder and the script path as written"
+    # Found on PATH by a quoted name, a batch shim takes the current directory
+    # for %~dp0. `call` also expands %NAME% and doubles ^ in a path written out
+    # on its line. The stub records both; every run here is -n.
+    echo_shim="$WORK/echo_shim"; odd_root="$WORK/odd^%OS%"
+    mkdir -p "$echo_shim" "$odd_root/scripts" "$odd_root/demoskill"
+    cp "$REPO_ROOT/install-skills.bat" "$odd_root/install-skills.bat"
+    : > "$odd_root/scripts/manage_hooks.py"
+    : > "$odd_root/demoskill/SKILL.md"
+    echo_shim_win="$(cygpath -w "$echo_shim")"
+    # Delayed expansion is inherited from the installer, so the stub turns it
+    # off while it reads %~1.
+    printf '%s\r\n' '@echo off' 'setlocal disabledelayedexpansion' \
+        ">>\"$echo_shim_win\\folders\" echo %~dp0" 'if "%~1"=="-c" exit /b 0' \
+        'set "script=%~1"' 'setlocal enabledelayedexpansion' \
+        ">>\"$echo_shim_win\\scripts\" echo !script!" > "$echo_shim/python.bat"
+    run_with_shim "$echo_shim" -n --claude --setup-debuggers --hooks using-a-debugger
+    # Two version probes, the setup script and the hook script.
+    if [ "$(tr -d '\r' < "$echo_shim/folders")" = "$(for _ in 1 2 3 4; do printf '%s\\\n' "$echo_shim_win"; done)" ]; then
+        pass ".bat: a shim on PATH sees its own folder"
+    else
+        fail ".bat: shim folders: $(cat "$echo_shim/folders")"
+    fi
+    rm -f "$echo_shim/scripts"
+    odd_root_win="$(cygpath -w "$odd_root")"
+    # The name is relative because `cmd /c` would expand %OS% in a full path.
+    (
+        cd "$odd_root" || exit 1
+        PATH="$echo_shim:$python_tools:$system32" HOME="$HOME_SHIM" USERPROFILE="$HOME_SHIM_WIN" \
+            APPDATA="$HOME_SHIM_WIN" LOCALAPPDATA="$HOME_SHIM_WIN" HERMES_HOME="$HOME_SHIM_WIN" \
+            SKILLS_SRC_ROOT="$odd_root_win" MSYS_NO_PATHCONV=1 \
+            "$system32/cmd.exe" /c '.\install-skills.bat' -n --claude --hooks no-such-skill \
+            >"$WORK/shim-stdout" 2>"$WORK/shim-stderr"
+    )
+    odd_rc=$?
+    if [ "$odd_rc" -eq 0 ]; then pass ".bat: odd source folder dry run exits 0"; else fail ".bat: odd source folder exit $odd_rc: $(cat "$WORK/shim-stderr")"; fi
+    # %~dp0 spells the folder in long names; TMPDIR may hold 8.3 short ones.
+    expected="$(cygpath -wl "$odd_root")\\scripts\\manage_hooks.py"
+    if [ "$(tr -d '\r' < "$echo_shim/scripts" 2>/dev/null)" = "$expected" ]; then
+        pass ".bat: script path with %OS% and ^ reaches Python unchanged"
+    else
+        fail ".bat: script path: $(cat "$echo_shim/scripts" 2>/dev/null) (expected $expected)"
+    fi
+    assert_absent ".bat: echo shim runs write no profile" "$HOME_SHIM/.claude"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi
