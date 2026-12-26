@@ -1046,26 +1046,69 @@ def make_debugger_and_hook_skill(repo_root):
     )
 
 
-@pytest.mark.parametrize("flag", ["--setup-debuggers", "--hooks"])
-def test_python_older_than_floor_is_reported_and_not_run(tmp_repo, tmp_path, flag):
-    make_debugger_and_hook_skill(tmp_repo)
-    fake_bin = tmp_path / "fake-bin"
-    fake_bin.mkdir()
-    marker = tmp_path / "script-ran"
-    fake_python = fake_bin / "python3"
-    fake_python.write_text(
-        f"#!/usr/bin/env bash\n[ \"$1\" = -c ] && exit 1\ntouch '{marker}'\n"
+def write_python_stub(path, probe_status, marker):
+    """A stand-in interpreter: answers the version probe (-c) with probe_status
+    and touches marker when asked to run anything else."""
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(
+        "#!/usr/bin/env bash\n"
+        f'[ "$1" = -c ] && exit {probe_status}\n'
+        f"touch '{marker}'\n"
     )
-    fake_python.chmod(fake_python.stat().st_mode | stat.S_IXUSR)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def old_python_environment(tmp_path, marker):
+    """home_with plus a PATH on which python3 and python both fail the probe."""
+    fake_bin = tmp_path / "fake-bin"
+    for name in ("python3", "python"):
+        write_python_stub(fake_bin / name, 1, marker)
     env = home_with(tmp_path, ".claude")
     env["PATH"] = f"{fake_bin}{os.pathsep}{os.environ['PATH']}"
+    return env
+
+
+@pytest.mark.parametrize("flag", ["--setup-debuggers", "--hooks", "--prune-hooks"])
+def test_python_older_than_floor_is_reported_before_copying(tmp_repo, tmp_path, flag):
+    make_debugger_and_hook_skill(tmp_repo)
+    marker = tmp_path / "script-ran"
+    env = old_python_environment(tmp_path, marker)
 
     result = run_install_script(tmp_repo, "-y", "--claude", flag, env_override=env)
 
+    label = "--hooks" if flag == "--prune-hooks" else flag
     assert result.returncode == 1
-    assert f"{flag}: Python 3.9 or newer is required, but " in result.stderr
+    assert f"{label}: Python 3.9 or newer is required, but " in result.stderr
     assert "python3 is older or does not run" in result.stderr
     assert not marker.exists()
+    assert not (tmp_path / ".claude" / "skills").exists()
+
+
+def test_dry_run_with_old_python_still_previews_then_fails(tmp_repo, tmp_path):
+    make_debugger_and_hook_skill(tmp_repo)
+    env = old_python_environment(tmp_path, tmp_path / "script-ran")
+
+    result = run_install_script(tmp_repo, "-n", "--claude", "--hooks", env_override=env)
+
+    assert result.returncode == 1
+    assert "install using-a-debugger" in result.stdout
+    assert "--hooks: Python 3.9 or newer is required" in result.stderr
+
+
+def test_python_is_tried_when_python3_is_older_than_floor(tmp_repo, tmp_path):
+    make_debugger_and_hook_skill(tmp_repo)
+    old_marker = tmp_path / "old-python-ran"
+    marker = tmp_path / "script-ran"
+    env = old_python_environment(tmp_path, old_marker)
+    write_python_stub(tmp_path / "fake-bin" / "python", 0, marker)
+
+    result = run_install_script(
+        tmp_repo, "-y", "--claude", "--setup-debuggers", env_override=env
+    )
+
+    assert result.returncode == 0
+    assert marker.exists()
+    assert not old_marker.exists()
 
 
 def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
@@ -1087,3 +1130,4 @@ def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
         "--hooks: Python 3.9 or newer is required, but no python3/python is on PATH"
         in result.stderr
     )
+    assert not (tmp_path / ".claude" / "skills").exists()

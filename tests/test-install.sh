@@ -494,6 +494,32 @@ if command -v cmd.exe >/dev/null 2>&1; then
     assert_python_problem ".bat: old Python" "$old_python:$python_tools:$system32" \
         "python is older or does not run"
     assert_absent ".bat: old Python runs no script" "$old_python/script-ran"
+
+    echo "[.bat] unsuitable Python is reported before any skill is copied"
+    assert_nothing_copied() {
+        local label="$1" path="$2" status home="$WORK/home_no_python"
+        rm -rf "$home"; mkdir -p "$home"
+        PATH="$path" USERPROFILE="$(cygpath -w "$home")" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+            "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" \
+            -y --claude --setup-debuggers --hooks using-a-debugger >/dev/null 2>&1
+        status=$?
+        if [ "$status" -eq 1 ]; then pass "$label exits 1"; else fail "$label exit $status"; fi
+        assert_absent "$label copies no skill" "$home/.claude/skills/using-a-debugger"
+    }
+    assert_nothing_copied ".bat: install with missing Python" "$python_tools:$system32"
+    assert_nothing_copied ".bat: install with old Python" "$old_python:$python_tools:$system32"
+
+    echo "[.bat] py is tried when python is too old"
+    py_launcher="$WORK/py_launcher"; mkdir -p "$py_launcher"
+    py_marker="$WORK/py-launcher-ran"
+    printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 0' 'echo ran>"%PY_MARKER%"' 'exit /b 0' > "$py_launcher/py.bat"
+    PATH="$old_python:$py_launcher:$python_tools:$system32" PY_MARKER="$(cygpath -w "$py_marker")" \
+        USERPROFILE="$HOME_BAT_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" \
+        -n --claude --hooks using-a-debugger >/dev/null 2>&1
+    status=$?
+    if [ "$status" -eq 0 ]; then pass ".bat: py fallback exits 0"; else fail ".bat: py fallback exit $status"; fi
+    assert_exists ".bat: py runs the hook script" "$py_marker"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi

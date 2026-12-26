@@ -460,25 +460,52 @@ discover_skills() {
     done
 }
 
-# Print the python3/python on PATH if it is Python 3.9 or newer. Otherwise say
-# why on stderr, labelled with the calling flag ($1), and return 1.
+# Print the first of python3/python on PATH that is Python 3.9 or newer.
+# Otherwise say why on stderr, labelled with the calling flag ($1), and return 1.
 find_python() {
-    local bin problem
-    bin="$(command -v python3 || command -v python || true)"
-    if [ -z "$bin" ]; then
-        problem="no python3/python is on PATH"
-    elif ! "$bin" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
-        problem="$bin is older or does not run"
-    else
-        printf '%s\n' "$bin"
-        return 0
-    fi
+    local name bin first=""
+    for name in python3 python; do
+        bin="$(command -v "$name" || true)"
+        [ -n "$bin" ] || continue
+        if "$bin" -c 'import sys; raise SystemExit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+            printf '%s\n' "$bin"
+            return 0
+        fi
+        first="${first:-$bin}"
+    done
+    local problem="no python3/python is on PATH"
+    [ -z "$first" ] || problem="$first is older or does not run"
     echo "$1: Python 3.9 or newer is required, but $problem; install it (macOS: xcode-select --install) and re-run." >&2
     return 1
 }
 
+# Report an unsuitable Python for every requested step that needs one, so the
+# run can stop before anything is copied. Mirrors the skip rules of those steps.
+check_python_before_copy() {
+    local unsuitable=0
+    if [ "$SETUP_DEBUGGERS" = 1 ] && is_selected using-a-debugger && [ -f "$setup_script" ]; then
+        find_python --setup-debuggers >/dev/null || unsuitable=1
+    fi
+    if { [ "$HOOKS_MODE" = 1 ] || [ "$PRUNE_HOOKS" = 1 ]; } && [ -f "$manage_hooks_script" ]; then
+        find_python --hooks >/dev/null || unsuitable=1
+    fi
+    return "$unsuitable"
+}
+
 found=0
 discover_skills
+setup_script="${USING_A_DEBUGGER_SRC:+$USING_A_DEBUGGER_SRC/scripts/setup-debuggers.py}"
+manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"
+if [ ! -f "$manage_hooks_script" ]; then
+    manage_hooks_script="$SRC_ROOT/scripts/manage_hooks.py"
+fi
+
+# A dry run (including --check) copies nothing, so it keeps its preview and
+# reports Python at the step that needs it.
+if [ "$DRY_RUN" != 1 ] && ! check_python_before_copy; then
+    exit 1
+fi
+
 for index in "${!SKILL_NAMES[@]}"; do
     [ "$ABORT" = 1 ] && break
     name="${SKILL_NAMES[$index]}"
@@ -508,7 +535,6 @@ fi
 # regardless of how many destinations were written. Opt-in via --setup-debuggers so
 # a routine skill copy never triggers a system-package install.
 if [ "$SETUP_DEBUGGERS" = 1 ] && [ "$CHECK_MODE" != 1 ] && [ "$ABORT" != 1 ] && [ "$APPLY_FAILED" != 1 ]; then
-    setup_script="${USING_A_DEBUGGER_SRC:+$USING_A_DEBUGGER_SRC/scripts/setup-debuggers.py}"
     if ! is_selected using-a-debugger; then
         echo
         echo "--setup-debuggers: skipped (using-a-debugger not in the selected skills)"
@@ -535,10 +561,6 @@ fi
 # research-first, wrap). Opt-in via --hooks / --prune-hooks.
 if [ "$HOOKS_MODE" = 1 ] || [ "$PRUNE_HOOKS" = 1 ]; then
     if [ "$ABORT" != 1 ] && [ "$APPLY_FAILED" != 1 ]; then
-        manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"
-        if [ ! -f "$manage_hooks_script" ]; then
-            manage_hooks_script="$SRC_ROOT/scripts/manage_hooks.py"
-        fi
         echo
         if [ ! -f "$manage_hooks_script" ]; then
             echo "--hooks: skipped ($manage_hooks_script not found)" >&2

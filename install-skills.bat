@@ -117,6 +117,13 @@ set "SKILL_COUNT=0"
 set "FOUND=0"
 set "USING_A_DEBUGGER_SOURCE="
 call :discover_skills
+rem A dry run (including --check) copies nothing, so it keeps its preview and
+rem reports Python at the step that needs it.
+if "!DRY_RUN!"=="0" call :check_python_before_copy
+if "!PYTHON_UNSUITABLE!"=="1" (
+    endlocal
+    exit /b 1
+)
 for /l %%I in (1,1,!SKILL_COUNT!) do (
     if "!ABORT!"=="1" if not "!FATAL!"=="1" exit /b 0
     call :maybe_install "!SKILL_NAME_%%I!" "!SKILL_PATH_%%I!"
@@ -161,15 +168,35 @@ if "!PYTHON_UNSUITABLE!"=="1" (
 endlocal
 exit /b 0
 
+:check_python_before_copy
+rem Report an unsuitable Python for every requested step that needs one, so the
+rem run can stop before anything is copied. Mirrors the skip rules of those steps.
+if not "!SETUP_DEBUGGERS!"=="1" goto check_python_for_hooks
+call :is_selected using-a-debugger
+if errorlevel 1 goto check_python_for_hooks
+call :locate_setup_script
+if exist "!setup_script!" call :find_python --setup-debuggers
+:check_python_for_hooks
+if not "!HOOKS_MODE!"=="1" if not "!PRUNE_HOOKS!"=="1" exit /b 0
+call :locate_hooks_script
+if exist "!hooks_script!" call :find_python --hooks
+exit /b 0
+
+:locate_setup_script
+set "setup_script="
+if defined USING_A_DEBUGGER_SOURCE set "setup_script=!USING_A_DEBUGGER_SOURCE!\scripts\setup-debuggers.py"
+exit /b 0
+
+:locate_hooks_script
+set "hooks_script=%REPO_ROOT%\scripts\manage_hooks.py"
+if not exist "!hooks_script!" set "hooks_script=%SRC_ROOT%\scripts\manage_hooks.py"
+exit /b 0
+
 :setup_debuggers
 rem Install the debuggers using-a-debugger drives. Deps are machine-global, so
 rem this runs once from the source tree regardless of destination count. Opt-in
 rem via --setup-debuggers so a routine skill copy never triggers an install.
-if not defined USING_A_DEBUGGER_SOURCE (
-    set "setup_script="
-) else (
-    set "setup_script=!USING_A_DEBUGGER_SOURCE!\scripts\setup-debuggers.py"
-)
+call :locate_setup_script
 call :is_selected using-a-debugger
 if errorlevel 1 (
     echo.
@@ -198,8 +225,7 @@ set "APPLY_FAILED=1"
 exit /b 0
 
 :manage_hooks
-set "hooks_script=%REPO_ROOT%\scripts\manage_hooks.py"
-if not exist "!hooks_script!" set "hooks_script=%SRC_ROOT%\scripts\manage_hooks.py"
+call :locate_hooks_script
 if not exist "!hooks_script!" (
     echo.
     echo --hooks: skipped ^(!hooks_script! not found^) 1>&2
@@ -231,20 +257,25 @@ if errorlevel 1 (
 exit /b 0
 
 :find_python
-rem Set PYBIN to the python/py on PATH if it is Python 3.9 or newer. Otherwise
-rem say why, labelled with the calling flag (%~1), and record the failure.
+rem Set PYBIN to the first of python/py on PATH that is Python 3.9 or newer.
+rem Otherwise say why, labelled with the calling flag (%~1), and record the failure.
 set "PYBIN="
-where python >nul 2>nul && set "PYBIN=python"
-if not defined PYBIN ( where py >nul 2>nul && set "PYBIN=py" )
+set "PY_FIRST="
+call :try_python python
+if not defined PYBIN call :try_python py
+if defined PYBIN exit /b 0
 set "PY_PROBLEM=no python/py is on PATH"
-if defined PYBIN (
-    set "PY_PROBLEM=!PYBIN! is older or does not run"
-    call "!PYBIN!" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && exit /b 0
-)
+if defined PY_FIRST set "PY_PROBLEM=!PY_FIRST! is older or does not run"
 echo.
 echo %~1: Python 3.9 or newer is required, but !PY_PROBLEM!; install it from python.org and re-run. 1>&2
 set "PYTHON_UNSUITABLE=1"
 exit /b 1
+
+:try_python
+where %~1 >nul 2>nul || exit /b 0
+if not defined PY_FIRST set "PY_FIRST=%~1"
+call "%~1" -c "import sys; raise SystemExit(sys.version_info < (3, 9))" >nul 2>nul && set "PYBIN=%~1"
+exit /b 0
 
 :discover_skills
 rem Discover one-level and one-level-deep skill directories that contain SKILL.md.
