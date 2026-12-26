@@ -463,6 +463,37 @@ if command -v cmd.exe >/dev/null 2>&1; then
     assert_contains ".bat: pre_tool_use registered in settings.json" "$HOME_BAT/.claude/settings.json" "pre_tool_use.py"
     assert_exists ".bat: hook decisions file created" "$HOME_BAT/.claude/skills/.hook-decisions.json"
     assert_contains ".bat: hook decision recorded" "$HOME_BAT/.claude/skills/.hook-decisions.json" "project-lock/pre_tool_use"
+
+    echo "[.bat] missing or old Python is reported and exits nonzero"
+    # PATH holds only a git shim, System32 and the python stub under test, so no
+    # real interpreter can answer. -n keeps the run from writing any skill.
+    python_tools="$WORK/python_tools"; old_python="$WORK/old_python"
+    mkdir -p "$python_tools" "$old_python"
+    printf '%s\r\n' '@echo off' "\"$real_git_win\" %*" 'exit /b %errorlevel%' > "$python_tools/git.cmd"
+    # The stub fails the version probe (-c) and records any other use of it.
+    printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 1' 'echo ran>"%~dp0script-ran"' > "$old_python/python.bat"
+    system32="$(cygpath -S)"
+    assert_python_problem() {
+        local label="$1" path="$2" problem="$3" status flag expected=""
+        PATH="$path" USERPROFILE="$HOME_BAT_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+            "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" \
+            -n --claude --setup-debuggers --hooks using-a-debugger >/dev/null 2>"$WORK/python-stderr"
+        status=$?
+        if [ "$status" -eq 1 ]; then pass "$label exits 1"; else fail "$label exit $status"; fi
+        for flag in --setup-debuggers --hooks; do
+            expected+="$flag: Python 3.9 or newer is required, but $problem; install it from python.org and re-run."$'\n'
+        done
+        if [ "$(sed 's/[[:space:]]*$//' "$WORK/python-stderr")" = "${expected%$'\n'}" ]; then
+            pass "$label prints one line per flag"
+        else
+            fail "$label stderr: $(cat "$WORK/python-stderr")"
+        fi
+    }
+    assert_python_problem ".bat: missing Python" "$python_tools:$system32" \
+        "no python/py is on PATH"
+    assert_python_problem ".bat: old Python" "$old_python:$python_tools:$system32" \
+        "python is older or does not run"
+    assert_absent ".bat: old Python runs no script" "$old_python/script-ran"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi
