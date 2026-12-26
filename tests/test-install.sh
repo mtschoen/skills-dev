@@ -532,6 +532,56 @@ if command -v cmd.exe >/dev/null 2>&1; then
     bat_fallback_rc=$?
     if [ "$bat_fallback_rc" -eq 0 ]; then pass ".bat: py fallback exits 0"; else fail ".bat: py fallback exit $bat_fallback_rc: $(cat "$WORK/python-stderr")"; fi
     assert_contains ".bat: py runs the hook script" "$good_py/script-arguments" "manage_hooks.py"
+
+    echo "[.bat] a batch shim interpreter returns to the installer"
+    # A batch file started without `call` (a pyenv-win python.bat) does not return
+    # to the lines after it, so its exit code goes untested. Every run here is -n
+    # or --check.
+    good_shim="$WORK/good_shim"; failing_shim="$WORK/failing_shim"; HOME_SHIM="$WORK/home_shim"
+    mkdir -p "$good_shim" "$failing_shim" "$HOME_SHIM"
+    HOME_SHIM_WIN="$(cygpath -w "$HOME_SHIM")"
+    write_python_shim() {
+        printf '%s\r\n' '@echo off' 'if "%~1"=="-c" exit /b 0' \
+            ">>\"$(cygpath -w "$1")\\invocations\" echo %*" "exit /b $2" > "$1/python.bat"
+    }
+    write_python_shim "$good_shim" 0
+    write_python_shim "$failing_shim" 7
+    run_with_shim() {
+        local shim="$1"
+        shift
+        rm -f "$shim/invocations"
+        PATH="$shim:$python_tools:$system32" HOME="$HOME_SHIM" USERPROFILE="$HOME_SHIM_WIN" \
+            APPDATA="$HOME_SHIM_WIN" LOCALAPPDATA="$HOME_SHIM_WIN" HERMES_HOME="$HOME_SHIM_WIN" \
+            SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+            "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" "$@" \
+            >"$WORK/shim-stdout" 2>"$WORK/shim-stderr"
+        shim_rc=$?
+    }
+    assert_invocations() {
+        local count
+        count="$(grep -c . "$2/invocations" 2>/dev/null)"
+        if [ "$count" = "$3" ]; then pass "$1"; else fail "$1 (got ${count:-0}, want $3)"; fi
+    }
+    # Setup, then hooks, then prune: each later one needs the earlier to return.
+    run_with_shim "$good_shim" -n --claude --setup-debuggers --hooks --prune-hooks using-a-debugger
+    if [ "$shim_rc" -eq 0 ]; then pass ".bat: shim dry run exits 0"; else fail ".bat: shim dry run exit $shim_rc"; fi
+    assert_invocations ".bat: every step after a shim still runs" "$good_shim" 3
+    # Drift is the installer's own exit status; the shim itself exits 0.
+    run_with_shim "$good_shim" --check --claude --hooks demoskill
+    assert_invocations ".bat: check mode runs the hook shim" "$good_shim" 1
+    if [ "$shim_rc" -eq 1 ]; then pass ".bat: drift exit survives the shim"; else fail ".bat: drift check after shim exit $shim_rc"; fi
+    for flag in --setup-debuggers --hooks; do
+        run_with_shim "$failing_shim" -n --claude "$flag" using-a-debugger
+        assert_invocations ".bat: failing shim ran for $flag" "$failing_shim" 1
+        if [ "$shim_rc" -eq 1 ]; then pass ".bat: failing shim $flag exits 1"; else fail ".bat: failing shim $flag exit $shim_rc"; fi
+        assert_contains ".bat: failing shim $flag reaches the failure summary" \
+            "$WORK/shim-stderr" "one or more skills failed to install"
+    done
+    # No skill matches, so the only possible drift is the hook step's own report.
+    run_with_shim "$failing_shim" --check --claude --hooks no-such-skill
+    assert_invocations ".bat: check mode runs the failing shim" "$failing_shim" 1
+    if [ "$shim_rc" -eq 1 ]; then pass ".bat: hook drift from a shim exits 1"; else fail ".bat: hook drift from a shim exit $shim_rc"; fi
+    assert_absent ".bat: shim runs write no profile" "$HOME_SHIM/.claude"
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi

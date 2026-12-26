@@ -197,9 +197,9 @@ if not exist "!setup_script!" (
 echo.
 echo running debugger dependency setup ^(!setup_script!^)
 if "!DRY_RUN!"=="1" (
-    "!PYBIN!" "!setup_script!" --dry-run || call :debugger_setup_failed
+    call "!PYBIN!" "!setup_script!" --dry-run || call :debugger_setup_failed
 ) else (
-    "!PYBIN!" "!setup_script!" || call :debugger_setup_failed
+    call "!PYBIN!" "!setup_script!" || call :debugger_setup_failed
 )
 exit /b 0
 
@@ -227,7 +227,7 @@ for /l %%I in (1,1,%DEST_COUNT%) do (
     if /i "!DEST_%%I_NAME!"=="agents" set "HOOK_ARGS=!HOOK_ARGS! --agents"
 )
 if defined SELECTED set "HOOK_ARGS=!HOOK_ARGS! !SELECTED!"
-"!PYBIN!" "!hooks_script!" !HOOK_ARGS!
+call "!PYBIN!" "!hooks_script!" !HOOK_ARGS!
 if errorlevel 1 (
     if "!CHECK_MODE!"=="1" (
         set "DRIFT_FOUND=1"
