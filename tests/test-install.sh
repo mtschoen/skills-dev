@@ -136,6 +136,21 @@ assert_debugger_setup_failure() {
         "$stderr" "debugger dependency setup failed"
 }
 
+assert_unknown_skill() {
+    local label="$1" expected="$2" dest_check="$3"
+    shift 3
+    local stderr="$WORK/unknown-skill-stderr" status
+    "$@" >/dev/null 2>"$stderr"
+    status=$?
+    if [ "$status" -eq 2 ]; then
+        pass "$label exits 2"
+    else
+        fail "$label exit $status (want 2)"
+    fi
+    assert_contains "$label reports unknown skill on stderr" "$stderr" "$expected"
+    assert_absent "$label writes no destination" "$dest_check"
+}
+
 add_hook_skill_fixture() {
     local src="$1"
     local s="$src/project-lock"
@@ -235,6 +250,21 @@ add_debugger_fixture "$SRC"
 assert_debugger_setup_failure ".sh" \
     env HOME="$HOME_SH" USERPROFILE="$HOME_SH_NATIVE" SKILLS_SRC_ROOT="$SRC" \
     bash "$REPO_ROOT/install-skills.sh" -y --claude --setup-debuggers using-a-debugger
+
+echo "[.sh] unknown positional skill names exit 2 without writing"
+HOME_SH_UNKNOWN="$WORK/home_sh_unknown"; mkdir -p "$HOME_SH_UNKNOWN"
+HOME_SH_UNKNOWN_NATIVE="$(native_path "$HOME_SH_UNKNOWN")"
+for mode in -y -n --check; do
+    assert_unknown_skill ".sh ($mode unknown)" "unknown skill: no-such-skill" "$HOME_SH_UNKNOWN/.claude" \
+        env HOME="$HOME_SH_UNKNOWN" USERPROFILE="$HOME_SH_UNKNOWN_NATIVE" SKILLS_SRC_ROOT="$SRC" \
+        bash "$REPO_ROOT/install-skills.sh" "$mode" --claude no-such-skill
+done
+assert_unknown_skill ".sh (quoted multi-name)" "unknown skill: demoskill project-lock" "$HOME_SH_UNKNOWN/.claude" \
+    env HOME="$HOME_SH_UNKNOWN" USERPROFILE="$HOME_SH_UNKNOWN_NATIVE" SKILLS_SRC_ROOT="$SRC" \
+    bash "$REPO_ROOT/install-skills.sh" -y --claude "demoskill project-lock"
+assert_unknown_skill ".sh (mixed valid and unknown)" "unknown skill: no-such-skill" "$HOME_SH_UNKNOWN/.claude" \
+    env HOME="$HOME_SH_UNKNOWN" USERPROFILE="$HOME_SH_UNKNOWN_NATIVE" SKILLS_SRC_ROOT="$SRC" \
+    bash "$REPO_ROOT/install-skills.sh" -y --claude demoskill no-such-skill
 
 # ===== .bat under test (Windows only) =====
 if command -v cmd.exe >/dev/null 2>&1; then
@@ -575,9 +605,21 @@ if command -v cmd.exe >/dev/null 2>&1; then
         assert_contains ".bat: failing shim $flag reaches the failure summary" \
             "$WORK/shim-stderr" "one or more skills failed to install"
     done
-    # No skill matches, so the only possible drift is the hook step's own report.
-    run_with_shim "$failing_shim" --check --claude --hooks no-such-skill
+    # Pre-install demoskill cleanly in a separate home so only the hook step can report drift.
+    HOME_SHIM_CLEAN="$WORK/home_shim_clean"; mkdir -p "$HOME_SHIM_CLEAN"
+    HOME_SHIM_CLEAN_WIN="$(cygpath -w "$HOME_SHIM_CLEAN")"
+    USERPROFILE="$HOME_SHIM_CLEAN_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" -y --claude demoskill >/dev/null
+    rm -f "$failing_shim/invocations"
+    PATH="$failing_shim:$python_tools:$system32" HOME="$HOME_SHIM_CLEAN" USERPROFILE="$HOME_SHIM_CLEAN_WIN" \
+        APPDATA="$HOME_SHIM_CLEAN_WIN" LOCALAPPDATA="$HOME_SHIM_CLEAN_WIN" HERMES_HOME="$HOME_SHIM_CLEAN_WIN" \
+        SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        "$system32/cmd.exe" /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" --check --claude --hooks demoskill \
+        >"$WORK/shim-stdout" 2>"$WORK/shim-stderr"
+    shim_rc=$?
     assert_invocations ".bat: check mode runs the failing shim" "$failing_shim" 1
+    assert_contains ".bat: clean skill stays unchanged before failing hook shim" \
+        "$WORK/shim-stdout" "unchanged demoskill (claude)"
     if [ "$shim_rc" -eq 1 ]; then pass ".bat: hook drift from a shim exits 1"; else fail ".bat: hook drift from a shim exit $shim_rc"; fi
     assert_absent ".bat: shim runs write no profile" "$HOME_SHIM/.claude"
 
@@ -586,10 +628,10 @@ if command -v cmd.exe >/dev/null 2>&1; then
     # for %~dp0. `call` also expands %NAME% and doubles ^ in a path written out
     # on its line. The stub records both; every run here is -n.
     echo_shim="$WORK/echo_shim"; odd_root="$WORK/odd^%OS%"
-    mkdir -p "$echo_shim" "$odd_root/scripts" "$odd_root/demoskill"
+    mkdir -p "$echo_shim" "$odd_root/scripts"
     cp "$REPO_ROOT/install-skills.bat" "$odd_root/install-skills.bat"
     : > "$odd_root/scripts/manage_hooks.py"
-    : > "$odd_root/demoskill/SKILL.md"
+    cp -a "$SRC2/demoskill" "$odd_root/demoskill"
     echo_shim_win="$(cygpath -w "$echo_shim")"
     # Delayed expansion is inherited from the installer, so the stub turns it
     # off while it reads %~1.
@@ -612,7 +654,7 @@ if command -v cmd.exe >/dev/null 2>&1; then
         PATH="$echo_shim:$python_tools:$system32" HOME="$HOME_SHIM" USERPROFILE="$HOME_SHIM_WIN" \
             APPDATA="$HOME_SHIM_WIN" LOCALAPPDATA="$HOME_SHIM_WIN" HERMES_HOME="$HOME_SHIM_WIN" \
             SKILLS_SRC_ROOT="$odd_root_win" MSYS_NO_PATHCONV=1 \
-            "$system32/cmd.exe" /c '.\install-skills.bat' -n --claude --hooks no-such-skill \
+            "$system32/cmd.exe" /c '.\install-skills.bat' -n --claude --hooks demoskill \
             >"$WORK/shim-stdout" 2>"$WORK/shim-stderr"
     )
     odd_rc=$?
@@ -678,6 +720,21 @@ if command -v cmd.exe >/dev/null 2>&1; then
     done
     assert_tree_matches ".bat: odd folders update replaces stale bytes" \
         "$odd_source/family/$odd_name/SKILL.md" "$odd_skills/$odd_name/SKILL.md"
+
+    echo "[.bat] unknown positional skill names exit 2 without writing"
+    HOME_BAT_UNKNOWN="$WORK/home_bat_unknown"; mkdir -p "$HOME_BAT_UNKNOWN"
+    HOME_BAT_UNKNOWN_WIN="$(cygpath -w "$HOME_BAT_UNKNOWN")"
+    for mode in -y -n --check; do
+        assert_unknown_skill ".bat ($mode unknown)" "unknown skill: no-such-skill" "$HOME_BAT_UNKNOWN/.claude" \
+            env USERPROFILE="$HOME_BAT_UNKNOWN_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+            cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" "$mode" --claude no-such-skill
+    done
+    assert_unknown_skill ".bat (quoted multi-name)" "unknown skill: demoskill project-lock" "$HOME_BAT_UNKNOWN/.claude" \
+        env USERPROFILE="$HOME_BAT_UNKNOWN_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" -y --claude "demoskill project-lock"
+    assert_unknown_skill ".bat (mixed valid and unknown)" "unknown skill: no-such-skill" "$HOME_BAT_UNKNOWN/.claude" \
+        env USERPROFILE="$HOME_BAT_UNKNOWN_WIN" SKILLS_SRC_ROOT="$SRC2_WIN" MSYS_NO_PATHCONV=1 \
+        cmd.exe /c "$(cygpath -w "$REPO_ROOT/install-skills.bat")" -y --claude demoskill no-such-skill
 else
     echo "[.bat] skipped (no cmd.exe on this platform)"
 fi

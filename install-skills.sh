@@ -208,6 +208,63 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+add_discovered_skill() {
+    local name="$1" src="$2"
+    local existing
+    for existing in "${SKILL_NAMES[@]+"${SKILL_NAMES[@]}"}"; do
+        [ "$existing" = "$name" ] && return 0
+    done
+    SKILL_NAMES+=("$name")
+    SKILL_PATHS+=("$src")
+    if [ "$name" = "using-a-debugger" ]; then
+        USING_A_DEBUGGER_SRC="$src"
+    fi
+}
+
+discover_skills() {
+    local top child
+    SKILL_NAMES=()
+    SKILL_PATHS=()
+    USING_A_DEBUGGER_SRC=""
+    for top in "$SRC_ROOT"/*/; do
+        [ -d "$top" ] || continue
+        if [ -f "$top/SKILL.md" ]; then
+            add_discovered_skill "$(basename "$top")" "$top"
+        else
+            for child in "$top"/*/; do
+                [ -d "$child" ] || continue
+                if [ -f "$child/SKILL.md" ]; then
+                    add_discovered_skill "$(basename "$child")" "$child"
+                fi
+            done
+        fi
+    done
+}
+
+validate_selected_skills() {
+    [ "${#SELECTED[@]}" -eq 0 ] && return 0
+    local s known matched unknown=0
+    for s in "${SELECTED[@]+"${SELECTED[@]}"}"; do
+        matched=0
+        for known in "${SKILL_NAMES[@]+"${SKILL_NAMES[@]}"}"; do
+            if [ "$s" = "$known" ]; then
+                matched=1
+                break
+            fi
+        done
+        if [ "$matched" = 0 ]; then
+            printf 'unknown skill: %s\n' "$s" >&2
+            unknown=1
+        fi
+    done
+    if [ "$unknown" = 1 ]; then
+        exit 2
+    fi
+}
+
+discover_skills
+validate_selected_skills
+
 if [ "${#DESTINATIONS[@]}" -eq 0 ]; then
     DEFAULT_MODE=1
     add_all_destinations
@@ -426,39 +483,6 @@ install_skill() {
     done
 }
 
-add_discovered_skill() {
-    local name="$1" src="$2"
-    local existing
-    for existing in "${SKILL_NAMES[@]+"${SKILL_NAMES[@]}"}"; do
-        [ "$existing" = "$name" ] && return 0
-    done
-    SKILL_NAMES+=("$name")
-    SKILL_PATHS+=("$src")
-    if [ "$name" = "using-a-debugger" ]; then
-        USING_A_DEBUGGER_SRC="$src"
-    fi
-}
-
-discover_skills() {
-    local top child
-    SKILL_NAMES=()
-    SKILL_PATHS=()
-    USING_A_DEBUGGER_SRC=""
-    for top in "$SRC_ROOT"/*/; do
-        [ -d "$top" ] || continue
-        if [ -f "$top/SKILL.md" ]; then
-            add_discovered_skill "$(basename "$top")" "$top"
-        else
-            for child in "$top"/*/; do
-                [ -d "$child" ] || continue
-                if [ -f "$child/SKILL.md" ]; then
-                    add_discovered_skill "$(basename "$child")" "$child"
-                fi
-            done
-        fi
-    done
-}
-
 # Print the first of python3 and python on PATH that is Python 3.9 or newer.
 # Otherwise say what was tried on stderr, labelled with the calling flag ($1),
 # and return 1.
@@ -484,7 +508,6 @@ find_python() {
 }
 
 found=0
-discover_skills
 
 setup_script="${USING_A_DEBUGGER_SRC:+$USING_A_DEBUGGER_SRC/scripts/setup-debuggers.py}"
 manage_hooks_script="$REPO_DIR/scripts/manage_hooks.py"

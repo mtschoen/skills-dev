@@ -1133,3 +1133,86 @@ def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
         "--hooks: Python 3.9 or newer is required, but no python3/python is on PATH"
         in result.stderr
     )
+
+
+class TestUnknownSkillRejection:
+    @pytest.mark.parametrize("mode", ["-y", "-n", "--check"])
+    @pytest.mark.parametrize("dest_flags", [["--claude"], []])
+    def test_unknown_skill_exits_two_without_writing_or_skip_chatter(
+        self, tmp_repo, tmp_path, mode, dest_flags
+    ):
+        make_skill(tmp_repo, "alpha")
+        env = home_with(tmp_path)  # no existing harness dirs
+        result = run_install_script(
+            tmp_repo, mode, *dest_flags, "no-such-skill", env_override=env
+        )
+        assert result.returncode == 2
+        assert "unknown skill: no-such-skill" in result.stderr
+        assert "skip " not in result.stdout
+        assert not (tmp_path / ".claude").exists()
+
+    def test_quoted_multi_skill_string_is_rejected(self, tmp_repo, tmp_path):
+        make_skill(tmp_repo, "alpha")
+        make_skill(tmp_repo, "beta")
+        env = home_with(tmp_path, ".claude")
+        result = run_install_script(
+            tmp_repo, "-y", "--claude", "alpha beta", env_override=env
+        )
+        assert result.returncode == 2
+        assert "unknown skill: alpha beta" in result.stderr
+        assert not (tmp_path / ".claude" / "skills").exists()
+
+    def test_mixed_valid_and_unknown_skills_reports_all_and_installs_nothing(
+        self, tmp_repo, tmp_path
+    ):
+        make_skill(tmp_repo, "alpha")
+        env = home_with(tmp_path, ".claude")
+        result = run_install_script(
+            tmp_repo,
+            "-y",
+            "--claude",
+            "alpha",
+            "bad-one",
+            "bad-two",
+            env_override=env,
+        )
+        assert result.returncode == 2
+        assert "unknown skill: bad-one" in result.stderr
+        assert "unknown skill: bad-two" in result.stderr
+        assert not (tmp_path / ".claude" / "skills").exists()
+
+    def test_family_directory_name_is_rejected(self, tmp_repo, tmp_path):
+        make_skill(tmp_repo, "working-method/alpha")
+        env = home_with(tmp_path, ".claude")
+        result = run_install_script(
+            tmp_repo, "-y", "--claude", "working-method", env_override=env
+        )
+        assert result.returncode == 2
+        assert "unknown skill: working-method" in result.stderr
+        assert not (tmp_path / ".claude" / "skills").exists()
+
+    def test_empty_positional_arg_is_rejected(self, tmp_repo, tmp_path):
+        make_skill(tmp_repo, "alpha")
+        env = home_with(tmp_path, ".claude")
+        result = run_install_script(tmp_repo, "-y", "--claude", "", env_override=env)
+        assert result.returncode == 2
+        assert "unknown skill: " in result.stderr
+        assert not (tmp_path / ".claude" / "skills").exists()
+
+    @pytest.mark.parametrize("flag", ["--hooks", "--setup-debuggers"])
+    def test_unknown_skill_exits_before_python_and_hook_or_setup_steps(
+        self, tmp_repo, tmp_path, flag
+    ):
+        make_debugger_and_hook_skill(tmp_repo)
+        marker = tmp_path / "python-ran"
+        stub_body = f"touch '{marker.as_posix()}'\nexit 1"
+        env, _ = stub_python_environment(
+            tmp_repo, tmp_path, {"python3": stub_body, "python": stub_body}
+        )
+        result = run_install_script(
+            tmp_repo, "-y", "--claude", flag, "no-such-skill", env_override=env
+        )
+        assert result.returncode == 2
+        assert "unknown skill: no-such-skill" in result.stderr
+        assert not marker.exists()
+        assert not (tmp_path / ".claude" / "skills").exists()

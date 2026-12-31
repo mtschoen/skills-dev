@@ -62,7 +62,7 @@ set "DEFAULT_MODE=0"
 set "SETUP_DEBUGGERS=0"
 set "HOOKS_MODE=0"
 set "PRUNE_HOOKS=0"
-set "SELECTED="
+set "SELECTED_COUNT=0"
 set "DEST_COUNT=0"
 set "ABORT=0"
 set "FATAL=0"
@@ -107,11 +107,21 @@ if "!arg:~0,1!"=="-" (
     echo unknown flag: %~1 1>&2
     exit /b 2
 )
-set "SELECTED=!SELECTED! !arg!"
+set /a SELECTED_COUNT+=1
+set "SELECTED_!SELECTED_COUNT!=!arg!"
 shift
 goto parse_args
 
 :parse_done
+set "SKILL_COUNT=0"
+set "USING_A_DEBUGGER_SOURCE="
+call :discover_skills
+call :validate_selected
+if errorlevel 2 (
+    endlocal
+    exit /b 2
+)
+
 if "%DEST_COUNT%"=="0" (
     set "DEFAULT_MODE=1"
     call :add_all_dests
@@ -124,10 +134,7 @@ if "!DEFAULT_MODE!"=="1" if "!DEST_COUNT!"=="0" (
 
 set "BASELINE= SKILL.md scripts references assets "
 
-set "SKILL_COUNT=0"
 set "FOUND=0"
-set "USING_A_DEBUGGER_SOURCE="
-call :discover_skills
 call :require_python
 if "!PYTHON_UNSUITABLE!"=="1" (
     endlocal
@@ -241,7 +248,7 @@ for /l %%I in (1,1,%DEST_COUNT%) do (
     if /i "!DEST_%%I_NAME!"=="hermes" set "HOOK_ARGS=!HOOK_ARGS! --hermes"
     if /i "!DEST_%%I_NAME!"=="agents" set "HOOK_ARGS=!HOOK_ARGS! --agents"
 )
-if defined SELECTED set "HOOK_ARGS=!HOOK_ARGS! !SELECTED!"
+for /l %%I in (1,1,!SELECTED_COUNT!) do set "HOOK_ARGS=!HOOK_ARGS! "!SELECTED_%%I!""
 call !PYBIN! "%%hooks_script%%" %%HOOK_ARGS%%
 if errorlevel 1 (
     if "!CHECK_MODE!"=="1" (
@@ -380,11 +387,27 @@ for /l %%I in (1,1,%DEST_COUNT%) do (
 )
 exit /b 0
 
+:validate_selected
+if "!SELECTED_COUNT!"=="0" exit /b 0
+set "UNKNOWN_SKILL=0"
+for /l %%S in (1,1,!SELECTED_COUNT!) do (
+    set "matched=0"
+    for /l %%I in (1,1,!SKILL_COUNT!) do (
+        if /i "!SKILL_NAME_%%I!"=="!SELECTED_%%S!" set "matched=1"
+    )
+    if "!matched!"=="0" (
+        echo unknown skill: !SELECTED_%%S! 1>&2
+        set "UNKNOWN_SKILL=1"
+    )
+)
+if "!UNKNOWN_SKILL!"=="1" exit /b 2
+exit /b 0
+
 :is_selected
 rem %~1 = name of the variable holding the skill name
-if "!SELECTED!"=="" exit /b 0
-for %%S in (!SELECTED!) do (
-    if /i "%%~S"=="!%~1!" exit /b 0
+if "!SELECTED_COUNT!"=="0" exit /b 0
+for /l %%S in (1,1,!SELECTED_COUNT!) do (
+    if /i "!SELECTED_%%S!"=="!%~1!" exit /b 0
 )
 exit /b 1
 
