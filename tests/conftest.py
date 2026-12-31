@@ -87,13 +87,18 @@ def run_install_script(repo_root, *args, cwd=None, env_override=None):
     displace injected tool directories. Returns the CompletedProcess result.
     """
     cmd = ["bash", str(repo_root / "install-skills.sh"), *args]
-    if os.name == "nt" and env_override and "PATH" in env_override:
+    use_windows_path_trampoline = (
+        os.name == "nt" and bool(env_override) and "PATH" in env_override
+    )
+    if use_windows_path_trampoline:
         # Git for Windows' bin/bash.exe launcher rewrites PATH at startup,
         # putting /mingw64/bin and /usr/bin ahead of the inherited value, so
         # shims in a caller-supplied PATH would lose to the real tools. Restore
         # the requested PATH inside bash, then exec the real bash (not the
-        # launcher) so it is not rewritten again. PATH and script arguments are
-        # positional parameters, never interpolated into the shell text.
+        # launcher) so it is not rewritten again. Keep the outer bash on the
+        # host Windows PATH so $BASH resolves to Git's real /usr/bin/bash
+        # alongside msys-2.0.dll. PATH and script arguments are positional
+        # parameters, never interpolated into the shell text.
         cmd = [
             "bash",
             "-c",
@@ -108,7 +113,10 @@ def run_install_script(repo_root, *args, cwd=None, env_override=None):
         k: v for k, v in os.environ.items() if not k.startswith(("COV_", "COVERAGE_"))
     }
     if env_override:
-        run_env.update(env_override)
+        if use_windows_path_trampoline:
+            run_env.update({k: v for k, v in env_override.items() if k != "PATH"})
+        else:
+            run_env.update(env_override)
     return subprocess.run(
         cmd,
         cwd=cwd or str(repo_root),

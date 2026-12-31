@@ -1114,17 +1114,60 @@ def test_python_is_tried_when_python3_is_unsuitable(tmp_repo, tmp_path):
     assert "manage_hooks.py" in result.stdout
 
 
+def build_python_free_path(tools_dir, tool_names):
+    """Materialize #!/bin/sh wrapper scripts for tool_names in tools_dir.
+
+    Avoids symlinking MSYS2 executables away from msys-2.0.dll on Windows and
+    returns a POSIX PATH string suitable for install-skills.sh.
+    """
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    requested = set(tool_names)
+    resolved = {}
+    if os.name == "nt":
+        probe = (
+            'for name in "$@"; do\n'
+            '  if [ "$name" = bash ] && [ -n "${BASH:-}" ] && [ -x "$BASH" ]; then\n'
+            '    printf \'%s\\t%s\\n\' "$name" "$BASH"\n'
+            '  elif p="$(type -P "$name")"; then\n'
+            '    printf \'%s\\t%s\\n\' "$name" "$p"\n'
+            "  fi\n"
+            "done\n"
+        )
+
+        def run_stdout(cmd):
+            return subprocess.run(
+                cmd, capture_output=True, check=True, text=True
+            ).stdout
+
+        for line in run_stdout(
+            ["bash", "-lc", probe, "bash", *tool_names]
+        ).splitlines():
+            name, sep, target = line.partition("\t")
+            if sep and name in requested and target:
+                resolved[name] = target
+        path_value = run_stdout(["cygpath", "-u", str(tools_dir)]).strip()
+    else:
+        for name in tool_names:
+            found = shutil.which(name)
+            if found:
+                resolved[name] = found
+        path_value = str(tools_dir)
+
+    for name, target in resolved.items():
+        wrapper = tools_dir / name
+        wrapper.write_bytes(f'#!/bin/sh\nexec {shlex.quote(target)} "$@"\n'.encode())
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
+    return path_value
+
+
 def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
     make_debugger_and_hook_skill(tmp_repo)
     tools = tmp_path / "tools-without-python"
-    tools.mkdir()
     needed = "basename bash cat cp diff dirname find git ls mkdir mktemp rm rsync sed"
-    for name in needed.split():
-        found = shutil.which(name)
-        if found:
-            (tools / name).symlink_to(found)
     env = home_with(tmp_path, ".claude")
-    env["PATH"] = str(tools)
+    env["PATH"] = build_python_free_path(tools, needed.split())
+    assert (tools / "dirname").is_file()
+    assert (tools / "basename").is_file()
 
     result = run_install_script(tmp_repo, "-y", "--claude", "--hooks", env_override=env)
 
@@ -1133,6 +1176,84 @@ def test_missing_python_is_reported_with_nonzero_exit(tmp_repo, tmp_path):
         "--hooks: Python 3.9 or newer is required, but no python3/python is on PATH"
         in result.stderr
     )
+    assert not (tmp_path / ".claude" / "skills").exists()
+
+
+def test_run_install_script_windows_path_trampoline_preserves_host_path(
+    tmp_repo, monkeypatch
+):
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        captured["env"] = kwargs["env"]
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    env_override = {"PATH": "/c/tools", "HOME": "/c/home"}
+    original = dict(env_override)
+    run_install_script(tmp_repo, "-y", "--claude", env_override=env_override)
+
+    assert captured["cmd"][:5] == [
+        "bash",
+        "-c",
+        'export PATH="$1"; shift; exec "$BASH" "$@"',
+        "bash",
+        "/c/tools",
+    ]
+    assert captured["cmd"][5] == str(tmp_repo / "install-skills.sh")
+    assert captured["env"]["PATH"] == os.environ["PATH"]
+    assert captured["env"]["HOME"] == "/c/home"
+    assert env_override == original
+
+
+def test_build_python_free_path_windows_writes_quoted_lf_wrappers(
+    tmp_path, monkeypatch
+):
+    tools = tmp_path / "tools-without-python"
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[:2] == ["bash", "-lc"]:
+            stdout = (
+                "noise line without tab\n"
+                "dirname\t/usr/bin/dirname\n"
+                "git\t/c/Program Files/Git/cmd/git\n"
+                "bash\t/usr/bin/bash\n"
+            )
+            return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+        if cmd[:2] == ["cygpath", "-u"]:
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout="/c/tmp/tools-without-python\n", stderr=""
+            )
+        raise AssertionError(f"Unexpected subprocess call: {cmd}")
+
+    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    result_path = build_python_free_path(tools, ["dirname", "git", "bash", "rsync"])
+
+    assert result_path == "/c/tmp/tools-without-python"
+    assert len(calls) == 2
+    assert calls[0][:2] == ["bash", "-lc"]
+    assert calls[1] == ["cygpath", "-u", str(tools)]
+    for name in ("dirname", "git", "bash"):
+        wrapper = tools / name
+        assert wrapper.is_file()
+        assert not wrapper.is_symlink()
+        content = wrapper.read_bytes()
+        assert b"\r" not in content
+        assert content.startswith(b"#!/bin/sh\n")
+    assert (
+        tools / "git"
+    ).read_bytes() == b"#!/bin/sh\nexec '/c/Program Files/Git/cmd/git' \"$@\"\n"
+    assert (
+        tools / "dirname"
+    ).read_bytes() == b'#!/bin/sh\nexec /usr/bin/dirname "$@"\n'
+    assert not (tools / "rsync").exists()
 
 
 class TestUnknownSkillRejection:
